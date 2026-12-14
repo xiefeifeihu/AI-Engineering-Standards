@@ -60,7 +60,7 @@ def run_git(project_root: Path, args: List[str], timeout: int = 5) -> Tuple[int,
         return 128, f"GIT_EXECUTION_NOT_VERIFIABLE: {e}"
 
 
-def query_remote_main_head(project_root: Path, timeout: int = 8) -> str:
+def query_remote_main_head(project_root: Path, timeout: int = 30) -> str:
     """Live query remote origin refs/heads/main. Never fallback to local cached refs/remotes/origin/main."""
     try:
         res = subprocess.run(
@@ -881,7 +881,7 @@ def build_handoff_payload(
                 f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
-        effective_pr_status = "DRAFT"
+        effective_pr_status = "NO_PR" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "DRAFT"
     eff_cand_pr_base = str(candidate_pr_base).strip() if candidate_pr_base is not None else "main"
     if eff_cand_pr_base != "main":
         errors.append(f"CANDIDATE_PR_BASE_NOT_MAIN: candidate_pr_base '{eff_cand_pr_base}' must be 'main'")
@@ -979,7 +979,7 @@ def build_handoff_payload(
             errors.append("CANDIDATE_PR_INVALID_LOCAL_IDENTITY")
         pr_state_str = "NO_PR"
         pr_draft_bool = False
-        cand_release_status = "CANDIDATE"
+        cand_release_status = "RELEASED" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "CANDIDATE"
     elif effective_pr_status == "DRAFT":
         if candidate_pr_draft is False:
             errors.append(
@@ -1154,7 +1154,7 @@ def build_handoff_payload(
             "python tools/validate-schemas.py",
         ],
         "immediate_next_steps": [
-            "复核本地校验记录与正式签发授权" if effective_pr_status == "NO_PR" else "核验远端 Draft PR CI 状态与 ChatGPT 独立审核结论",
+            "按正式标签核对消费端锁，保留各仓独立升级决定" if is_current_version_released else "复核本地校验记录与正式签发授权" if effective_pr_status == "NO_PR" else "核验远端 Draft PR CI 状态与 ChatGPT 独立审核结论",
             "严禁仅凭旧会话聊天摘要推断当前 Git、CI 或 Runtime 状态",
         ],
     }
@@ -1234,7 +1234,7 @@ def build_handoff_payload(
     pr_label = f"PR #{eff_cand_pr_number}" if eff_cand_pr_number is not None else ("本地候选" if effective_pr_status == "NO_PR" else "当前候选 PR")
     if pending_verifications is not None:
         pending_text = pending_verifications
-    elif effective_pr_status == "NO_PR":
+    elif effective_pr_status == "NO_PR" and not is_current_version_released:
         pending_text = "核验本地测试记录与发布范围，未执行远端 CI 不标记通过。"
     elif is_current_version_released:
         pending_text = f"正式版本 v{resolved_version} 已发布并完成核验。"
@@ -1332,7 +1332,7 @@ def build_handoff_payload(
         "## 4. 远端 CI 关联 (`ci_run`)",
         f"- **Run ID (`run_id`)**：`{ci_run['run_id']}`",
         f"- **Push Run ID**：`{active_push_run_id}`",
-        f"- **PR Run ID**：`{active_pr_run_id}`",
+        f"- **PR Run ID**：`{active_pr_run_id or 'NOT_APPLICABLE'}`",
         f"- **工作流 (`workflow`)**：`{ci_run['workflow']}`",
         f"- **关联 Commit (`commit`)**：`{ci_run['commit']}`",
         f"- **核验状态 (`verification_status`)**：`{ci_run['verification_status']}`",
@@ -1469,7 +1469,7 @@ def build_handoff_payload(
             emitted_std020 = True
             std020_h_lines = [
                 "",
-                "### 4.5 Std-020 最终发布证据与发布后收口 (STD020_FINAL_RELEASE)",
+                "### 4.5 当前正式发布证据与发布后收口 (STD020_FINAL_RELEASE)",
                 "- **核验状态 (`verification_status`)**：`PASS`",
                 f"- **任务编号 (`task_id`)**：`{_h_act_ev.get('task_id', 'Std-020-CONSUMER-FEEDBACK-TOOLCHAIN-REMEDIATION')}`",
                 f"- **正式发布 Tag (`release_tag`)**：`{_h_act_ev.get('release_tag', 'v' + str(_h_act_ev.get('version', '')))}`",
@@ -1479,9 +1479,12 @@ def build_handoff_payload(
                 f"- **文档快照 Commit (`snapshot_commit`)**：`{_h_act_ev['snapshot_commit']}`",
                 f"- **最新已验证 CI Commit (`last_verified_ci_commit`)**：`{_h_act_ev['last_verified_ci_commit']}`",
                 f"- **Push Run ID**：`{_h_act_ev.get('main_ci_run_id') or _h_act_ev['push_run_id']}`",
-                f"- **PR Run ID**：`{_h_act_ev['pr_run_id']}`",
-                f"- **PR 编号与状态**：PR #{_h_act_ev['pr_number']}（状态：`{_h_act_ev['pr_status']}`）",
-                f"- **PR 合并者 (`pr_merged_by`)**：`{_h_act_ev.get('pr_merged_by')}`",
+                *(["- **PR 状态**：`NO_PR`（个人模式快进合入，无 PR 作业或合并人）"]
+                  if _h_act_ev["pr_status"] == "NO_PR" else [
+                    f"- **PR Run ID**：`{_h_act_ev['pr_run_id']}`",
+                    f"- **PR 编号与状态**：PR #{_h_act_ev['pr_number']}（状态：`{_h_act_ev['pr_status']}`）",
+                    f"- **PR 合并者 (`pr_merged_by`)**：`{_h_act_ev.get('pr_merged_by')}`",
+                ]),
                 f"- **发布时 main HEAD (`main_head`)**：`{_h_act_ev['main_head']}`",
                 f"- **测试用例数**：`{_h_act_ev['test_count']} tests PASS`",
                 f"- **Tag 发布状态 (`tag_publish_status`)**：`{_h_act_ev.get('tag_publish_status')}`",

@@ -210,6 +210,30 @@ def _verify_local_git_tag_consistency(
     return "PASS", []
 
 
+def _personal_release_errors(data):
+    """Fast-forward Standards release. No synthetic PR or alternate CI identity."""
+    if data.get("pr_status") != "NO_PR":
+        return []
+    fixed = dict(release_profile="PERSONAL_LOCAL", release_flow_status="RELEASED",
+                 repository="xiefeifeihu/AI-Engineering-Standards", push_head_branch="main",
+                 pr_number=None, pr_run_id=None, pr_merged_by=None, pr_merged=False,
+                 ci_status="PASS", windows_status="PASS", ubuntu_status="PASS",
+                 test_failed=0, test_skipped=0, tag_publish_status="PASS")
+    if any(k not in data or data[k] != v for k, v in fixed.items()):
+        return ["PERSONAL_RELEASE_INVALID_PROFILE_OR_PR"]
+    sha = data.get("peeled_commit")
+    if not sha or any(data.get(k) != sha for k in (
+            "main_head", "last_verified_ci_commit", "candidate_commit", "snapshot_commit")):
+        return ["PERSONAL_RELEASE_COMMIT_MISMATCH"]
+    jobs = [str(data.get(k)) for k in ("windows_job", "ubuntu_job", "tag_publish_job")]
+    if (len(set(jobs)) != 3 or not all(re.fullmatch(r"[1-9][0-9]*", x) for x in jobs)
+            or not re.fullmatch(r"[1-9][0-9]*", str(data.get("main_ci_run_id")))
+            or data.get("push_run_id") != data.get("main_ci_run_id")
+            or type(data.get("test_count")) is not int or data["test_count"] < 1):
+        return ["PERSONAL_RELEASE_INVALID_RUN_OR_JOBS"]
+    return []
+
+
 def is_verified_released_evidence(
     project_root: Path,
     ev_path: Path,
@@ -277,7 +301,7 @@ def is_verified_released_evidence(
         check_errors.append(
             f"RELEASE_EVIDENCE_PLATFORM_CI_NOT_PASS: windows='{data.get('windows_status')}', ubuntu='{data.get('ubuntu_status')}'"
         )
-    if data.get("pr_merged") is not True or not str(data.get("pr_merged_by") or "").strip():
+    if data.get("pr_status") != "NO_PR" and (data.get("pr_merged") is not True or not str(data.get("pr_merged_by") or "").strip()):
         check_errors.append("RELEASE_EVIDENCE_PR_MERGE_UNVERIFIED: pr_merged=true and pr_merged_by required")
 
     if not check_errors and verify_local_git_tag:
@@ -440,7 +464,11 @@ def load_release_evidence(
         )
 
     errors: List[str] = []
+    errors.extend(_personal_release_errors(data))
+    no_pr = data.get("pr_status") == "NO_PR"
     for field in REQUIRED_EVIDENCE_FIELDS:
+        if no_pr and field in ("pr_number", "pr_run_id"):
+            continue
         if field not in data:
             errors.append(f"RELEASE_EVIDENCE_MISSING_FIELD: '{field}' is required")
         elif data[field] is None:
@@ -491,7 +519,7 @@ def load_release_evidence(
         errors.append("RELEASE_EVIDENCE_INVALID_BRANCH: 'push_head_branch' must be a non-empty string")
 
     pr_id = str(data.get("pr_run_id", "")).strip()
-    if not pr_id.isdigit():
+    if not no_pr and not pr_id.isdigit():
         errors.append(f"RELEASE_EVIDENCE_INVALID_RUN_ID: 'pr_run_id' must be numeric (got '{pr_id}')")
 
     # Additional validation when release_flow_status is RELEASED (STD-034 / STD-035)
@@ -514,9 +542,9 @@ def load_release_evidence(
 
         if data.get("tag_publish_status") != "PASS":
             errors.append(f"RELEASE_EVIDENCE_PUBLISH_NOT_PASSED: 'tag_publish_status' must be 'PASS' (got '{data.get('tag_publish_status')}')")
-        if data.get("pr_merged") is not True:
+        if not no_pr and data.get("pr_merged") is not True:
             errors.append("RELEASE_EVIDENCE_PR_NOT_MERGED: 'pr_merged' must be True for RELEASED evidence")
-        if not data.get("pr_merged_by"):
+        if not no_pr and not data.get("pr_merged_by"):
             errors.append("RELEASE_EVIDENCE_MISSING_FIELD: 'pr_merged_by' is required for RELEASED evidence")
 
     # Validate against JSON schema (prefer project_root, fallback to bundled Standards schema)
@@ -934,6 +962,10 @@ def verify_single_github_run(
         elif "publish standards tag" in name or ("tag" in name and "publish" in name):
             tag_publish_job = j
 
+    for key, job in (("ubuntu_job", ubuntu_job), ("windows_job", windows_job),
+                     ("tag_publish_job", tag_publish_job)):
+        if job:
+            run_meta[key] = str(job.get("id"))
     if ubuntu_job is None:
         errors.append(f"Run {run_id} is missing Ubuntu validation job")
     else:
@@ -1155,6 +1187,9 @@ def verify_github_ci_runs(
             {"reason": "SIMULATION_DISALLOWED"},
         )
 
+    local_errors = _personal_release_errors(evidence)
+    if local_errors:
+        return "FAIL", local_errors, {}
     repo = evidence["repository"]
     head_sha = evidence["last_verified_ci_commit"]
     push_id = str(evidence["push_run_id"])
@@ -1205,140 +1240,145 @@ def verify_github_ci_runs(
         pr_merge_errors: List[str] = []
         pr_merge_meta: Dict[str, Any] = {}
 
-        if simulate_pr_error_map is not None and (
-            simulate_pr_error_map.get(str(pr_number)) is not None
-            or simulate_pr_error_map.get(pr_number) is not None
-        ):
-            pr_data = None
-            pr_ok = False
-            pr_err_msg = str(
-                simulate_pr_error_map.get(str(pr_number))
-                or simulate_pr_error_map.get(pr_number)
-            )
-        elif simulate_pr_data_map is not None:
-            pr_data = simulate_pr_data_map.get(str(pr_number)) or simulate_pr_data_map.get(pr_number)
-            pr_ok = pr_data is not None
-            pr_err_msg = ""
-        elif simulate_data_map is not None:
-            pr_data = simulate_data_map.get(f"pr_{pr_number}")
-            pr_ok = pr_data is not None
-            pr_err_msg = ""
+        no_pr = evidence.get("pr_status") == "NO_PR"
+        if no_pr:
+            pr_api_st = pr_ci_st = "NOT_APPLICABLE"
+            pr_ci_errors, pr_ci_meta = [], {}
         else:
-            pr_ok, pr_data, pr_err_msg = _query_pr_via_api(repo, str(pr_number), timeout=timeout)
-            if not pr_ok:
-                pr_ok, pr_data, pr_err_msg = _query_pr_via_gh(repo, str(pr_number), timeout=timeout)
-
-        pr_api_st = "OK"
-        pr_head_ref = None
-        pr_head_sha = None
-
-        if not pr_ok or pr_data is None:
-            pr_api_st = "NOT_VERIFIABLE"
-            pr_merge_errors.append(f"PR_API_NOT_ACCESSIBLE: {_sanitize_error_message(pr_err_msg)}")
-        else:
-            # 1. PR number
-            actual_pr_num = pr_data.get("number")
-            pr_merge_meta["actual_pr_number"] = actual_pr_num
-            if actual_pr_num is None:
-                pr_merge_errors.append(f"PR_NUMBER_MISSING: PR API response is missing the number for expected PR #{pr_number}")
-            elif str(actual_pr_num) != str(pr_number):
-                pr_merge_errors.append(f"PR_NUMBER_MISMATCH: PR #{pr_number} != actual #{actual_pr_num}")
-
-            # 2. base.ref must be main
-            actual_base_ref = pr_data.get("base", {}).get("ref") if isinstance(pr_data.get("base"), dict) else None
-            pr_merge_meta["actual_base_ref"] = actual_base_ref
-            if actual_base_ref != "main":
-                pr_merge_errors.append(f"PR_BASE_REF_MISMATCH: PR #{pr_number} base.ref is '{actual_base_ref}', expected 'main'")
-
-            # 3. merged=true
-            actual_merged = pr_data.get("merged")
-            pr_merge_meta["actual_merged"] = actual_merged
-            if actual_merged is not True:
-                pr_merge_errors.append(f"PR_NOT_MERGED: PR #{pr_number} merged status is {actual_merged}, expected True")
-
-            # 4. merged_at non-empty
-            merged_at = pr_data.get("merged_at")
-            pr_merge_meta["merged_at"] = merged_at
-            if not merged_at:
-                pr_merge_errors.append(f"PR_MERGED_AT_EMPTY: PR #{pr_number} merged_at is empty")
-
-            # 5. merge_commit_sha must exist and equal peeled_commit
-            actual_merge_sha = pr_data.get("merge_commit_sha") or (
-                pr_data.get("mergeCommit", {}).get("oid") if isinstance(pr_data.get("mergeCommit"), dict) else None
-            )
-            pr_merge_meta["actual_merge_commit_sha"] = actual_merge_sha
-            if not actual_merge_sha:
-                pr_merge_errors.append(f"PR_MERGE_COMMIT_MISSING: PR #{pr_number} merge_commit_sha is missing")
-            elif actual_merge_sha != peeled_commit:
-                pr_merge_errors.append(f"PR_MERGE_COMMIT_MISMATCH: PR #{pr_number} merge commit '{actual_merge_sha}' != peeled commit '{peeled_commit}'")
-
-            # 6. merged_by.login must equal repository owner
-            actual_merged_by = None
-            if isinstance(pr_data.get("merged_by"), dict):
-                actual_merged_by = pr_data["merged_by"].get("login")
-            elif isinstance(pr_data.get("mergedBy"), dict):
-                actual_merged_by = pr_data["mergedBy"].get("login")
-
-            pr_merge_meta["actual_merged_by"] = actual_merged_by
-            if not actual_merged_by:
-                pr_merge_errors.append(f"PR_MERGED_BY_MISSING: PR #{pr_number} merged_by is missing")
+            if simulate_pr_error_map is not None and (
+                simulate_pr_error_map.get(str(pr_number)) is not None
+                or simulate_pr_error_map.get(pr_number) is not None
+            ):
+                pr_data = None
+                pr_ok = False
+                pr_err_msg = str(
+                    simulate_pr_error_map.get(str(pr_number))
+                    or simulate_pr_error_map.get(pr_number)
+                )
+            elif simulate_pr_data_map is not None:
+                pr_data = simulate_pr_data_map.get(str(pr_number)) or simulate_pr_data_map.get(pr_number)
+                pr_ok = pr_data is not None
+                pr_err_msg = ""
+            elif simulate_data_map is not None:
+                pr_data = simulate_data_map.get(f"pr_{pr_number}")
+                pr_ok = pr_data is not None
+                pr_err_msg = ""
             else:
-                if actual_merged_by != repo_owner:
-                    pr_merge_errors.append(f"PR_MERGED_BY_NOT_OWNER: PR #{pr_number} merged by '{actual_merged_by}', which is not repository owner '{repo_owner}'")
-                exp_merged_by = evidence.get("pr_merged_by")
-                if exp_merged_by and actual_merged_by != exp_merged_by:
-                    pr_merge_errors.append(f"PR_MERGED_BY_MISMATCH: PR #{pr_number} merged by '{actual_merged_by}', expected '{exp_merged_by}'")
+                pr_ok, pr_data, pr_err_msg = _query_pr_via_api(repo, str(pr_number), timeout=timeout)
+                if not pr_ok:
+                    pr_ok, pr_data, pr_err_msg = _query_pr_via_gh(repo, str(pr_number), timeout=timeout)
 
-            # Extract PR head.ref and head.sha for Chain B
-            if isinstance(pr_data.get("head"), dict):
-                pr_head_ref = pr_data["head"].get("ref")
-                pr_head_sha = pr_data["head"].get("sha")
+            pr_api_st = "OK"
+            pr_head_ref = None
+            pr_head_sha = None
 
-            # Strict RELEASED check: when candidate_commit represents the PR head (candidate_commit != peeled_commit),
-            # PR HEAD must match candidate_commit exactly.
-            if evidence_candidate_commit and evidence_candidate_commit != peeled_commit:
-                if not pr_head_sha:
-                    pr_merge_errors.append(
-                        f"PR_HEAD_CANDIDATE_MISSING: PR #{pr_number} head.sha missing (expected candidate_commit '{evidence_candidate_commit}')"
-                    )
-                elif pr_head_sha != evidence_candidate_commit:
-                    pr_merge_errors.append(
-                        f"PR_HEAD_CANDIDATE_MISMATCH: PR #{pr_number} head.sha '{pr_head_sha}' != evidence candidate_commit '{evidence_candidate_commit}'"
-                    )
+            if not pr_ok or pr_data is None:
+                pr_api_st = "NOT_VERIFIABLE"
+                pr_merge_errors.append(f"PR_API_NOT_ACCESSIBLE: {_sanitize_error_message(pr_err_msg)}")
+            else:
+                # 1. PR number
+                actual_pr_num = pr_data.get("number")
+                pr_merge_meta["actual_pr_number"] = actual_pr_num
+                if actual_pr_num is None:
+                    pr_merge_errors.append(f"PR_NUMBER_MISSING: PR API response is missing the number for expected PR #{pr_number}")
+                elif str(actual_pr_num) != str(pr_number):
+                    pr_merge_errors.append(f"PR_NUMBER_MISMATCH: PR #{pr_number} != actual #{actual_pr_num}")
 
-        # =====================================================================
-        # Chain B: PR CI Run Independent Verification
-        # =====================================================================
-        pr_ci_errors: List[str] = []
-        pr_ci_meta: Dict[str, Any] = {}
-        pr_run_id = str(evidence.get("pr_run_id"))
-        sim_pr = simulate_data_map.get(pr_run_id) if simulate_data_map else None
+                # 2. base.ref must be main
+                actual_base_ref = pr_data.get("base", {}).get("ref") if isinstance(pr_data.get("base"), dict) else None
+                pr_merge_meta["actual_base_ref"] = actual_base_ref
+                if actual_base_ref != "main":
+                    pr_merge_errors.append(f"PR_BASE_REF_MISMATCH: PR #{pr_number} base.ref is '{actual_base_ref}', expected 'main'")
 
-        if pr_api_st == "NOT_VERIFIABLE":
-            pr_ci_st = "NOT_VERIFIABLE"
-        elif not pr_head_sha or not pr_head_ref:
-            pr_ci_st = "FAIL"
-            pr_ci_errors.append(f"PR_HEAD_INFO_MISSING: PR #{pr_number} head.ref or head.sha missing from PR API data")
-        else:
-            pr_ci_st, pr_ci_errs, pr_ci_meta = verify_single_github_run(
-                repo=repo,
-                run_id=pr_run_id,
-                expected_event="pull_request",
-                expected_head_sha=pr_head_sha,
-                expected_head_branch=pr_head_ref,
-                expected_pr_number=pr_number,
-                expected_base_ref="main",
-                expected_pr_status=evidence.get("pr_status") or "MERGED",
-                expected_workflow_path=".github/workflows/standards-ci.yml",
-                timeout=timeout,
-                simulate_data=sim_pr,
-                simulate_pr_data=pr_data,
-                require_tag_publish=False,
-                project_root=root,
-            )
-            pr_ci_errors.extend(pr_ci_errs)
+                # 3. merged=true
+                actual_merged = pr_data.get("merged")
+                pr_merge_meta["actual_merged"] = actual_merged
+                if actual_merged is not True:
+                    pr_merge_errors.append(f"PR_NOT_MERGED: PR #{pr_number} merged status is {actual_merged}, expected True")
 
-        # =====================================================================
+                # 4. merged_at non-empty
+                merged_at = pr_data.get("merged_at")
+                pr_merge_meta["merged_at"] = merged_at
+                if not merged_at:
+                    pr_merge_errors.append(f"PR_MERGED_AT_EMPTY: PR #{pr_number} merged_at is empty")
+
+                # 5. merge_commit_sha must exist and equal peeled_commit
+                actual_merge_sha = pr_data.get("merge_commit_sha") or (
+                    pr_data.get("mergeCommit", {}).get("oid") if isinstance(pr_data.get("mergeCommit"), dict) else None
+                )
+                pr_merge_meta["actual_merge_commit_sha"] = actual_merge_sha
+                if not actual_merge_sha:
+                    pr_merge_errors.append(f"PR_MERGE_COMMIT_MISSING: PR #{pr_number} merge_commit_sha is missing")
+                elif actual_merge_sha != peeled_commit:
+                    pr_merge_errors.append(f"PR_MERGE_COMMIT_MISMATCH: PR #{pr_number} merge commit '{actual_merge_sha}' != peeled commit '{peeled_commit}'")
+
+                # 6. merged_by.login must equal repository owner
+                actual_merged_by = None
+                if isinstance(pr_data.get("merged_by"), dict):
+                    actual_merged_by = pr_data["merged_by"].get("login")
+                elif isinstance(pr_data.get("mergedBy"), dict):
+                    actual_merged_by = pr_data["mergedBy"].get("login")
+
+                pr_merge_meta["actual_merged_by"] = actual_merged_by
+                if not actual_merged_by:
+                    pr_merge_errors.append(f"PR_MERGED_BY_MISSING: PR #{pr_number} merged_by is missing")
+                else:
+                    if actual_merged_by != repo_owner:
+                        pr_merge_errors.append(f"PR_MERGED_BY_NOT_OWNER: PR #{pr_number} merged by '{actual_merged_by}', which is not repository owner '{repo_owner}'")
+                    exp_merged_by = evidence.get("pr_merged_by")
+                    if exp_merged_by and actual_merged_by != exp_merged_by:
+                        pr_merge_errors.append(f"PR_MERGED_BY_MISMATCH: PR #{pr_number} merged by '{actual_merged_by}', expected '{exp_merged_by}'")
+
+                # Extract PR head.ref and head.sha for Chain B
+                if isinstance(pr_data.get("head"), dict):
+                    pr_head_ref = pr_data["head"].get("ref")
+                    pr_head_sha = pr_data["head"].get("sha")
+
+                # Strict RELEASED check: when candidate_commit represents the PR head (candidate_commit != peeled_commit),
+                # PR HEAD must match candidate_commit exactly.
+                if evidence_candidate_commit and evidence_candidate_commit != peeled_commit:
+                    if not pr_head_sha:
+                        pr_merge_errors.append(
+                            f"PR_HEAD_CANDIDATE_MISSING: PR #{pr_number} head.sha missing (expected candidate_commit '{evidence_candidate_commit}')"
+                        )
+                    elif pr_head_sha != evidence_candidate_commit:
+                        pr_merge_errors.append(
+                            f"PR_HEAD_CANDIDATE_MISMATCH: PR #{pr_number} head.sha '{pr_head_sha}' != evidence candidate_commit '{evidence_candidate_commit}'"
+                        )
+
+            # =====================================================================
+            # Chain B: PR CI Run Independent Verification
+            # =====================================================================
+            pr_ci_errors: List[str] = []
+            pr_ci_meta: Dict[str, Any] = {}
+            pr_run_id = str(evidence.get("pr_run_id"))
+            sim_pr = simulate_data_map.get(pr_run_id) if simulate_data_map else None
+
+            if pr_api_st == "NOT_VERIFIABLE":
+                pr_ci_st = "NOT_VERIFIABLE"
+            elif not pr_head_sha or not pr_head_ref:
+                pr_ci_st = "FAIL"
+                pr_ci_errors.append(f"PR_HEAD_INFO_MISSING: PR #{pr_number} head.ref or head.sha missing from PR API data")
+            else:
+                pr_ci_st, pr_ci_errs, pr_ci_meta = verify_single_github_run(
+                    repo=repo,
+                    run_id=pr_run_id,
+                    expected_event="pull_request",
+                    expected_head_sha=pr_head_sha,
+                    expected_head_branch=pr_head_ref,
+                    expected_pr_number=pr_number,
+                    expected_base_ref="main",
+                    expected_pr_status=evidence.get("pr_status") or "MERGED",
+                    expected_workflow_path=".github/workflows/standards-ci.yml",
+                    timeout=timeout,
+                    simulate_data=sim_pr,
+                    simulate_pr_data=pr_data,
+                    require_tag_publish=False,
+                    project_root=root,
+                )
+                pr_ci_errors.extend(pr_ci_errs)
+
+            # =====================================================================
         # Chain A: Main CI Run Independent Verification
         # =====================================================================
         main_run_id = str(evidence.get("main_ci_run_id") or evidence.get("push_run_id"))
@@ -1376,6 +1416,12 @@ def verify_github_ci_runs(
             if pr_api_st == "NOT_VERIFIABLE"
             else ("FAIL" if pr_merge_errors else "PASS")
         )
+        if no_pr:
+            chain_c_st = "NOT_APPLICABLE"
+            if main_st == "PASS" and any(main_meta.get(k) != str(evidence[k])
+                                         for k in ("ubuntu_job", "windows_job", "tag_publish_job")):
+                main_st = "FAIL"
+                main_errs.append("PERSONAL_RELEASE_JOB_ID_MISMATCH")
         all_errors = main_errs + pr_merge_errors + pr_ci_errors + tag_errs
         details = {
             "main_ci_run": main_meta,
@@ -2340,7 +2386,7 @@ def verify_candidate_pr_section(
             except (TypeError, KeyError, OSError, ValueError, yaml.YAMLError):
                 local = False
             if not local or rec_pr_num != "NOT_ASSIGNED" or rec_pr_state != "NO_PR" or (
-                rec_pr_draft != "false" or rec_rel_status != "CANDIDATE" or rec_pr_head
+                rec_pr_draft != "false" or rec_rel_status != ("RELEASED" if is_current_version_released else "CANDIDATE") or rec_pr_head
                 or (expected_facts or {}).get("candidate_pr_head")
                 or re.search(r"candidate_pr_(head|merge_commit|merged_by)\b", scope_text)
             ):

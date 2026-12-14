@@ -37,8 +37,15 @@
       "pattern": "^\\d+\\.\\d+\\.\\d+$"
     },
     "pr_number": {
-      "type": "integer",
-      "minimum": 1
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "pr_status": {
       "type": "string",
@@ -46,7 +53,8 @@
         "DRAFT",
         "OPEN",
         "MERGED",
-        "CLOSED"
+        "CLOSED",
+        "NO_PR"
       ]
     },
     "main_head": {
@@ -82,14 +90,21 @@
       "minLength": 1
     },
     "pr_run_id": {
-      "oneOf": [
+      "anyOf": [
         {
-          "type": "string",
-          "pattern": "^[0-9]+$"
+          "oneOf": [
+            {
+              "type": "string",
+              "pattern": "^[0-9]+$"
+            },
+            {
+              "type": "integer",
+              "minimum": 1
+            }
+          ]
         },
         {
-          "type": "integer",
-          "minimum": 1
+          "type": "null"
         }
       ]
     },
@@ -212,7 +227,14 @@
       "type": "boolean"
     },
     "pr_merged_by": {
-      "type": "string"
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ]
     },
     "windows_job": {
       "oneOf": [
@@ -267,6 +289,9 @@
     },
     "notes": {
       "type": "string"
+    },
+    "release_profile": {
+      "const": "PERSONAL_LOCAL"
     }
   },
   "allOf": [
@@ -322,6 +347,93 @@
             "type": "string",
             "pattern": "^[0-9a-f]{64}$"
           }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "pr_status": {
+            "const": "NO_PR"
+          }
+        },
+        "required": [
+          "pr_status"
+        ]
+      },
+      "then": {
+        "required": [
+          "release_profile",
+          "main_ci_run_id",
+          "windows_job",
+          "ubuntu_job",
+          "tag_publish_job"
+        ],
+        "properties": {
+          "pr_number": {
+            "const": null
+          },
+          "pr_run_id": {
+            "const": null
+          },
+          "pr_merged": {
+            "const": false
+          },
+          "pr_merged_by": {
+            "const": null
+          },
+          "release_flow_status": {
+            "const": "RELEASED"
+          },
+          "push_head_branch": {
+            "const": "main"
+          },
+          "ci_status": {
+            "const": "PASS"
+          },
+          "windows_status": {
+            "const": "PASS"
+          },
+          "ubuntu_status": {
+            "const": "PASS"
+          },
+          "test_failed": {
+            "const": 0
+          },
+          "test_skipped": {
+            "const": 0
+          },
+          "tag_publish_status": {
+            "const": "PASS"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "pr_number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "pr_run_id": {
+            "oneOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9]+$"
+              },
+              {
+                "type": "integer",
+                "minimum": 1
+              }
+            ]
+          },
+          "pr_merged_by": {
+            "type": "string"
+          }
+        },
+        "not": {
+          "required": [
+            "release_profile"
+          ]
         }
       }
     }

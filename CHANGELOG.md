@@ -4,7 +4,11 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 
 ## [Unreleased]
 
-### 3.1.0 候选 · 2026-12-14 · Std-027-PERSONAL-LOCAL
+## [3.1.0] - 2026-12-14
+
+> RELEASE_STATUS=RELEASED | VERSION=3.1.0 | TAG=v3.1.0 | PEELED_COMMIT=a7fbbb90507519ac089ca9a805113e583d149249 | TAG_OBJECT_SHA=fae1ecb5a2d992acaedae2eccd3b175966d5966c | MAIN_CI=PASS (Run 49231914822, 382 tests per platform)
+
+- Std-027 实现个人本机四步发布。Std-028 已核验本机发布身份。Std-029 更新自锁、[正式凭证](docs/release-evidence/v3.1.0.json)和交接，保留无 PR 快进合入事实。
 
 - STD-032 与 STD-034 为单人本机服务增加四步默认流程，取消远端 CI、Runner、PR、云端制品与日常 ZIP 依赖。STD-014/015/016/017/031/033 同步适用范围。
 - 新增 tools/validate_personal_local.py，供单脚本核对本地服务自动化记录。原审批、两阶段证据及团队校验仍可用。

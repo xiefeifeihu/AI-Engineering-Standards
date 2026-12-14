@@ -31,6 +31,7 @@ from tools.release_evidence import (
     _query_pr_via_api,
     _query_pr_via_gh,
     load_release_evidence,
+    is_verified_released_evidence,
     resolve_and_verify_candidate_pr_merge_event,
     resolve_release_evidence_path,
     verify_candidate_pr_merge_event,
@@ -322,7 +323,7 @@ def run_git(project_root: Path, args: List[str], timeout: int = 5) -> Tuple[int,
         return 128, f"GIT_EXECUTION_NOT_VERIFIABLE: {e}"
 
 
-def query_remote_main_head(project_root: Path, timeout: int = 8) -> str:
+def query_remote_main_head(project_root: Path, timeout: int = 30) -> str:
     """Live query remote origin refs/heads/main. Never fallback to local cached refs/remotes/origin/main."""
     try:
         res = subprocess.run(
@@ -1401,7 +1402,7 @@ def build_engineering_baseline(
                 f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
-        effective_pr_status = "DRAFT"
+        effective_pr_status = "NO_PR" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "DRAFT"
 
     # Validate candidate_commit is a real Git commit (F13 Rule 2)
     if (project_root / ".git").exists():
@@ -1476,7 +1477,7 @@ def build_engineering_baseline(
             errors.append("CANDIDATE_PR_INVALID_LOCAL_IDENTITY")
         pr_state_str = "NO_PR"
         pr_draft_bool = False
-        release_status_str = "CANDIDATE"
+        release_status_str = "RELEASED" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "CANDIDATE"
     elif effective_pr_status == "DRAFT":
         if candidate_pr_draft is False:
             errors.append(
@@ -1514,7 +1515,7 @@ def build_engineering_baseline(
     if is_standards_release_scope:
         if pending_verifications is not None:
             pending_text = pending_verifications
-        elif effective_pr_status == "MERGED" and is_current_version_released:
+        elif effective_pr_status in ("MERGED", "NO_PR") and is_current_version_released:
             pending_text = f"正式版本 v{version_str} 已发布并完成核验。"
         elif effective_pr_status == "MERGED" and verified_merge_commit:
             if effective_ci_status == "PASS":
@@ -1566,7 +1567,7 @@ def build_engineering_baseline(
         hist_runs = list(historical_ci_runs) if historical_ci_runs else []
         if pending_verifications is not None:
             pending_text = pending_verifications
-        elif effective_pr_status == "MERGED" and is_current_version_released:
+        elif effective_pr_status in ("MERGED", "NO_PR") and is_current_version_released:
             pending_text = f"消费端版本 v{version_str} 已完成核验。"
         elif has_explicit_cand_pr and effective_ci_status == "PASS":
             pending_text = f"{pr_label} 消费端 CI 已通过，等待消费端评审与合并。"
@@ -1621,6 +1622,8 @@ def build_engineering_baseline(
     test_count_clause = f", {effective_test_count} tests" if effective_test_count is not None else ""
     if ci_summary:
         summary_text = ci_summary
+    elif effective_pr_status == "NO_PR" and release_status_str == "RELEASED":
+        summary_text = f"主线运行 {effective_push_run} 双平台各 {effective_test_count} 项通过，已签发 v{version_str}。"
     elif effective_pr_status == "NO_PR" and effective_ci_status != "PASS":
         summary_text = "本地候选未核验远端 CI，本地测试单独记录。"
     elif not is_standards_release_scope:
@@ -1797,6 +1800,28 @@ def build_engineering_baseline(
         eff_open_issues = []
         eff_pending_approvals = []
 
+    lock_identity_status = "NOT_VERIFIABLE"
+    if is_standards_release_scope and current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR":
+        verified, lock_errors, released = is_verified_released_evidence(
+            project_root, project_root / "docs" / "release-evidence" / f"v{version_str}.json",
+            expected_version=version_str)
+        if verified and released and all(lock_data.get(k) == released.get(v) for k, v in (
+            ("repository", "repository"), ("version", "version"), ("tag", "release_tag"),
+            ("tag_object_sha", "tag_object_sha"), ("peeled_commit", "peeled_commit"),
+            ("ci_run_id", "main_ci_run_id"))):
+            lock_identity_status = "PASS"
+            eff_open_issues = []
+            eff_pending_approvals = []
+            if not test_fact_override and test_fact["verification_status"] == "NOT_RUN":
+                test_fact = dict(test_fact, summary=(
+                    "未采集本地测试日志。正式发布测试见第 9 节，"
+                    f"主线运行 {released['main_ci_run_id']} 在双平台各通过 {released['test_count']} 项。"))
+            if not ci_fact_override:
+                ci_fact = dict(ci_fact, source_commit=released["last_verified_ci_commit"],
+                               evidence_ref=f"docs/release-evidence/v{version_str}.json")
+        else:
+            return False, lock_errors or ["BASELINE_RELEASE_LOCK_IDENTITY_MISMATCH"], None, None
+
     baseline_payload: Dict[str, Any] = {
         "schema_version": "1.0.0",
         "project_identity": {
@@ -1850,7 +1875,7 @@ def build_engineering_baseline(
             "tag_object_sha": str(lock_data.get("tag_object_sha")),
             "peeled_commit": str(lock_data.get("peeled_commit")),
             "source_path": "standards.lock.json",
-            "verification_status": "NOT_VERIFIABLE",
+            "verification_status": lock_identity_status,
         },
         "git_identity": {
             "branch": branch_name,
@@ -2168,7 +2193,7 @@ def build_engineering_baseline(
         if std_active_ev and str(std_active_ev.get("version", "")).lstrip("v") != str(std_019_ev.get("version", "")).lstrip("v"):
             std020_lines = [
                 "",
-                "### 9.4 Std-020 最终发布证据 (STD020_FINAL_RELEASE)",
+                "### 9.4 当前正式发布证据 (STD020_FINAL_RELEASE)",
                 "- **核验状态 (`verification_status`)**：`PASS`",
                 f"- **任务编号 (`task_id`)**：`{std_active_ev.get('task_id', 'Std-020-CONSUMER-FEEDBACK-TOOLCHAIN-REMEDIATION')}`",
                 f"- **正式发布 Tag (`release_tag`)**：`{std_active_ev.get('release_tag', 'v' + str(std_active_ev.get('version', '')))}`",
@@ -2178,9 +2203,12 @@ def build_engineering_baseline(
                 f"- **文档快照 Commit (`snapshot_commit`)**：`{std_active_ev['snapshot_commit']}`",
                 f"- **最新已验证 CI Commit (`last_verified_ci_commit`)**：`{std_active_ev['last_verified_ci_commit']}`",
                 f"- **Push Run ID**：`{std_active_ev.get('main_ci_run_id') or std_active_ev['push_run_id']}`",
-                f"- **PR Run ID**：`{std_active_ev['pr_run_id']}`",
-                f"- **PR 编号与状态**：PR #{std_active_ev['pr_number']}（状态：`{std_active_ev['pr_status']}`）",
-                f"- **PR 合并者 (`pr_merged_by`)**：`{std_active_ev.get('pr_merged_by')}`",
+                *(["- **PR 状态**：`NO_PR`（个人模式快进合入，无 PR 作业或合并人）"]
+                  if std_active_ev["pr_status"] == "NO_PR" else [
+                    f"- **PR Run ID**：`{std_active_ev['pr_run_id']}`",
+                    f"- **PR 编号与状态**：PR #{std_active_ev['pr_number']}（状态：`{std_active_ev['pr_status']}`）",
+                    f"- **PR 合并者 (`pr_merged_by`)**：`{std_active_ev.get('pr_merged_by')}`",
+                ]),
                 f"- **发布时 main HEAD (`main_head`)**：`{std_active_ev['main_head']}`",
                 f"- **测试用例数**：`{std_active_ev['test_count']} tests PASS`",
                 f"- **Tag 发布状态 (`tag_publish_status`)**：`{std_active_ev.get('tag_publish_status')}`",
@@ -2266,7 +2294,9 @@ def build_engineering_baseline(
             f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
             f"- **当前发布状态 (`RELEASE_STATUS`)**：`{release_status_str}`",
         ]
-        if effective_pr_status == "MERGED" and verified_merge_commit and verified_merged_by:
+        if effective_pr_status == "NO_PR" and release_status_str == "RELEASED":
+            section19_lines.append(f"- 正式版本 `v{version_str}` 已快进合入并签发。发布后资料随 main 更新，下游锁定标签指向的发布提交。")
+        elif effective_pr_status == "MERGED" and verified_merge_commit and verified_merged_by:
             section19_lines.extend([
                 f"- **当前候选 PR Merge Commit (`candidate_pr_merge_commit`)**：`{verified_merge_commit}`",
                 f"- **当前候选 PR 合并者 (`candidate_pr_merged_by`)**：`{verified_merged_by}`",
@@ -2281,6 +2311,10 @@ def build_engineering_baseline(
             "- **消费端首个试点**：AI-Engineering-Hub；AI-KB、VTIP、SideCar 不在本轮试点范围，是否接入由各工程 Owner 后续决定。",
             "- **审批状态**：保持 `IN_REVIEW`，严禁智能体自批或伪造 `OWNER_APPROVED`。",
         ])
+        if effective_pr_status == "NO_PR" and release_status_str == "RELEASED":
+            section19_lines[1] = "## 19. 正式发布状态与消费端适用范围 (CURRENT_CANDIDATE_PR)"
+            section19_lines = [line.replace("候选版本", "发布版本").replace("当前候选 PR", "发布 PR").replace("当前候选 Commit", "发布提交") for line in section19_lines]
+            section19_lines[-2] = "- **消费端适用范围**：各仓按兼容矩阵和授权独立适配，不自动改动下游锁。"
         md_lines.extend(section19_lines)
     elif has_explicit_cand_pr:
         section19_lines = [
@@ -2301,7 +2335,9 @@ def build_engineering_baseline(
             f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
             f"- **当前发布状态 (`RELEASE_STATUS`)**：`{release_status_str}`",
         ]
-        if effective_pr_status == "MERGED" and verified_merge_commit and verified_merged_by:
+        if effective_pr_status == "NO_PR" and release_status_str == "RELEASED":
+            section19_lines.append(f"- 正式版本 `v{version_str}` 已快进合入并签发。发布后资料随 main 更新，下游锁定标签指向的发布提交。")
+        elif effective_pr_status == "MERGED" and verified_merge_commit and verified_merged_by:
             section19_lines.extend([
                 f"- **当前候选 PR Merge Commit (`candidate_pr_merge_commit`)**：`{verified_merge_commit}`",
                 f"- **当前候选 PR 合并者 (`candidate_pr_merged_by`)**：`{verified_merged_by}`",

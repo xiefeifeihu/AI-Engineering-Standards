@@ -247,10 +247,13 @@ def _copy_minimal_valid_project(dst: Path) -> str:
             "baseline capture time",
         )
     if "(CURRENT_CANDIDATE_PR)" in baseline_text:
+        released_heading = "## 19. 正式发布状态与消费端适用范围 (CURRENT_CANDIDATE_PR)"
+        released = released_heading in baseline_text
+        heading = released_heading if released else "## 19. 当前候选状态与消费端试点 (CURRENT_CANDIDATE_PR)"
+        label = "- **发布提交" if released else "- **当前候选 Commit"
         baseline_text = replace_section_line(
-            baseline_text, "## 19. 当前候选状态与消费端试点 (CURRENT_CANDIDATE_PR)", None,
-            "- **当前候选 Commit",
-            "- **当前候选 Commit (" + tick + "candidate_commit" + tick + ")**：" + tick + snapshot_head + tick,
+            baseline_text, heading, None, label,
+            label + " (" + tick + "candidate_commit" + tick + ")**：" + tick + snapshot_head + tick,
             "baseline candidate_commit",
         )
     baseline_text = refresh_frontmatter_digest(baseline_text)
@@ -2338,8 +2341,12 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
         self.assertIn(res["remote_latest_status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2"))
-        if res["tag"] == "v3.0.2":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0"))
+        if res["tag"] == "v3.1.0":
+            self.assertEqual(res["version"], "3.1.0")
+            self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
+            self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
+        elif res["tag"] == "v3.0.2":
             self.assertEqual(res["version"], "3.0.2")
             self.assertEqual(res["peeled_commit"], "0c1b48a1a6ac2f205ca77b2c34665704f44044f6")
             self.assertEqual(res["tag_object_sha"], "56578f1b790ea4356cb671cdf1e3348cbd85f9ca")
@@ -3683,8 +3690,12 @@ COMMIT_HASH=4538b8ba29cb9413782c4197e73bddab64849d82
             ci_status_override="PASS",
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2"))
-        if res["tag"] == "v3.0.2":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0"))
+        if res["tag"] == "v3.1.0":
+            self.assertEqual(res["version"], "3.1.0")
+            self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
+            self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
+        elif res["tag"] == "v3.0.2":
             self.assertEqual(res["version"], "3.0.2")
             self.assertEqual(res["peeled_commit"], "0c1b48a1a6ac2f205ca77b2c34665704f44044f6")
             self.assertEqual(res["tag_object_sha"], "56578f1b790ea4356cb671cdf1e3348cbd85f9ca")
@@ -6449,7 +6460,7 @@ class V302PostReleaseEvidenceCloseoutTests(unittest.TestCase):
     def test_v302_release_evidence_resolution_schema_and_tamper_rejection(self) -> None:
         ev_path = ROOT / "docs" / "release-evidence" / "v3.0.2.json"
         self.assertTrue(ev_path.is_file(), f"Missing v3.0.2 evidence: {ev_path}")
-        self.assertEqual(resolve_release_evidence_path(ROOT).resolve(), ev_path.resolve())
+        self.assertEqual(resolve_release_evidence_path(ROOT, version="3.0.2").resolve(), ev_path.resolve())
 
         ok_rel, errs_rel, data = is_verified_released_evidence(ROOT, ev_path, expected_version="3.0.2")
         self.assertTrue(ok_rel, f"v3.0.2.json verification failed: {errs_rel}")
