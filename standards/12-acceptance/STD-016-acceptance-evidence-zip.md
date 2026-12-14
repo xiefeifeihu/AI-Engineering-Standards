@@ -2,12 +2,14 @@
 
 ```text
 STANDARD_ID=STD-016
-VERSION=1.1.0
+VERSION=1.2.0
 STATUS=ACTIVE
 SCOPE=工程阶段里程碑发布与交付物打包
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-23
+LAST_UPDATED=2026-12-14
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。日常发布仅留脱敏本地记录，无需 Acceptance ZIP。明确要求交付包时按本文打包。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

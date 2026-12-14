@@ -2,13 +2,15 @@
 
 ```text
 STANDARD_ID=STD-034
-VERSION=3.0.0
+VERSION=3.1.0
 STATUS=ACTIVE
 SCOPE=全平台受管工程仓库 (AI-Engineering-Hub, AI-Engineering-Standards, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-11-05
+LAST_UPDATED=2026-12-14
 SCHEMA_REF=schemas/standards-lock.schema.json, schemas/documentation-approval.schema.json, schemas/test-coverage-verification.schema.json
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。编码智能体必须选择本地四步入口，不得追加 PR、远端 CI、Runner、云端审批或 ZIP。规则 C、H、M、N 及后续发布证据要求据此执行。保留人工决定、文档晋升与锁变更的独立权限。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：
@@ -27,7 +29,7 @@ SCHEMA_REF=schemas/standards-lock.schema.json, schemas/documentation-approval.sc
 3. **十五项强制工程铁律 (`Rules A–O`)**：每个项目的 `AGENTS.md` **MUST** 完整声明并执行以下 15 项核心治理规则：
    - **Rule A（开始工作先核验 Git 和 Standards）**：开始任务前必须先执行只读基线核查，核验当前 Git 分支、`LOCAL_HEAD`、`REMOTE_HEAD`、`MAIN_HEAD`、`WORKTREE_STATUS`（`git status -sb`），并通过官方同步工具核验 `standards.lock.json` 的精确 `VERSION`、`TAG`、`TAG_OBJECT_SHA` 与 `PEELED_COMMIT`，并检查是否存在最新正式发布版本。
    - **Rule B（Standards 是统一规范唯一事实源）**：`AI-Engineering-Standards` 是全平台工程规范唯一事实源（Single Source of Truth）。业务与平台仓库不得复制完整 Standards 正文或另立冲突规范，亦不得各自维护一套私有的 Tag 发现与版本比较脚本。
-   - **Rule C（保护正式 main 与受控分支治理）**：严禁直接在未经验证的 `main` 分支上随意提交或开发。在 `CONTROLLED_IMPLEMENTATION_WITH_INDEPENDENT_REVIEW` 或 `MAINTAINER_RELEASE` 模式下，所有开发必须从干净基线创建独立分支并通过 PR 交由 ChatGPT 独立审核与（必要时）Owner 批准。在 `PERSONAL_LOCAL` 声明下遵循 `STD-032` / `STD-034`，向 `origin/main` 同步前必须通过本地校验与测试，且必须等待目标 `main` Commit 在 GitHub Actions 上的真实远端 CI 全绿；严禁强推（`git push --force`）、严禁绕过分支保护、严禁伪造测试。
+   - **Rule C（保护正式 main 与受控分支治理）**：严禁直接在未经验证的 `main` 分支上随意提交或开发。在 `CONTROLLED_IMPLEMENTATION_WITH_INDEPENDENT_REVIEW` 或 `MAINTAINER_RELEASE` 模式下，所有开发必须从干净基线创建独立分支并通过 PR 交由 ChatGPT 独立审核与（必要时）Owner 批准。在 `PERSONAL_LOCAL` 声明下遵循 `STD-032` / `STD-034`，向 `origin/main` 同步前必须通过本地校验与测试，并核验推送后远端 main 与本地 HEAD 一致，无需等待远端 CI；严禁强推（`git push --force`）、严禁绕过分支保护、严禁伪造测试。
    - **Rule D（保护现有工作区）**：严禁覆盖、丢弃或清理工作区中已有的未提交修改或历史验收成果；严禁使用 `git reset --hard`、`git clean -fd`、`git push --force`。
    - **Rule E（严格遵守跨仓修改边界）**：严格遵循 `STD-002` / `STD-017` 及任务授权范围，严禁越权修改未授权仓库。
    - **Rule F（零密钥与隐私保护）**：严格执行 `STD-007`，严禁向 Git、日志或交付包提交任何 Token、API Key、Cookie、Authorization 头、私钥、真实生产完整正文或私人本地配置（如 `.env`、`settings.local.json`）。

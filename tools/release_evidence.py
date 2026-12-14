@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 from typing import Any, Dict, List, Optional, Tuple
+import yaml
 import urllib.error
 import urllib.request
 
@@ -2322,8 +2323,21 @@ def verify_candidate_pr_section(
     merge_sha: Optional[str] = None
     rec_merged_by: Optional[str] = None
     if rec_pr_status is not None:
-        if rec_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED"):
+        if rec_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED", "NO_PR"):
             errors.append(f"CANDIDATE_PR_INVALID_STATUS: committed candidate_pr_status='{rec_pr_status}'")
+        elif rec_pr_status == "NO_PR":
+            try:
+                manifest = project_root / "engineering-manifest.yaml"
+                project = yaml.safe_load(manifest.read_text(encoding="utf-8"))["project"]
+                local = project["release_profile"] == "PERSONAL_LOCAL"
+            except (TypeError, KeyError, OSError, ValueError, yaml.YAMLError):
+                local = False
+            if not local or rec_pr_num != "NOT_ASSIGNED" or rec_pr_state != "NO_PR" or (
+                rec_pr_draft != "false" or rec_rel_status != "CANDIDATE" or rec_pr_head
+                or (expected_facts or {}).get("candidate_pr_head")
+                or re.search(r"candidate_pr_(head|merge_commit|merged_by)\b", scope_text)
+            ):
+                errors.append("CANDIDATE_PR_INVALID_LOCAL_IDENTITY")
         elif rec_pr_status == "DRAFT":
             if rec_pr_state != "OPEN":
                 errors.append(f"CANDIDATE_PR_STATE_MISMATCH: DRAFT requires PR_STATE='OPEN' (got '{rec_pr_state}')")
@@ -2456,7 +2470,7 @@ def verify_candidate_pr_section(
 
     live_details: Optional[Dict[str, Any]] = None
     live_status: Optional[str] = None
-    if verify_live_pr:
+    if verify_live_pr and (rec_pr_status != "NO_PR" or require_live_pr):
         eff_pr_num_str = str((expected_facts or {}).get("candidate_pr_number") or rec_pr_num or "").strip()
         if not eff_pr_num_str.isdigit():
             live_status = "FAIL"

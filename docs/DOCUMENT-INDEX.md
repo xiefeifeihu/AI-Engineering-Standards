@@ -1,6 +1,6 @@
 ---
 document_id: "DOC-STANDARDS-DOCUMENT-INDEX"
-document_version: "3.0.0"
+document_version: "3.1.0"
 project_id: "ai-engineering-standards"
 document_type: "DOCUMENT_INDEX"
 status: "IN_REVIEW"
@@ -8,13 +8,13 @@ approval_status: "IN_REVIEW"
 approval_scope: "AI_APPROVABLE"
 approval_evidence_ref: null
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-applies_to_release: "v3.0.0"
-last_updated: "2026-11-25"
+applies_to_release: "v3.1.0"
+last_updated: "2026-12-14"
 supersedes: null
-change_summary: "v3.0.2 正式发布后更新发布证据索引与文档生命周期治理待审清单（保留 v3.0.1 历史记录与 14 份 IN_REVIEW 文档不自批晋升 ACTIVE）。"
+change_summary: "增加个人本机发布候选入口，保留历史正式凭证。"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: true
-content_sha256: "sha256:7e47cca379895cb912ebd26e05bc6b828f7bf72d8a300c92985e03908bf6df84"
+content_sha256: "sha256:af0924e3078789aa7110927fcb70e34f4422d92b9e728bb7403d342c5409729f"
 ---
 
 
@@ -70,6 +70,7 @@ content_sha256: "sha256:7e47cca379895cb912ebd26e05bc6b828f7bf72d8a300c92985e0390
 
 ## 2. 补充规范、发布证据、接入协议与迁移资料（`primary_entrypoint: false`）
 
+- [个人本机四步发布](../standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) · [智能体分流规则](../standards/00-governance/STD-034-coding-agent-execution-governance.md) · [本地记录校验](../tools/validate_personal_local.py)。工作版本 3.1.0，状态 CANDIDATE。
 - [`docs/release-evidence/v3.0.2.json`](./release-evidence/v3.0.2.json)：Standards `v3.0.2` 正式发布凭证（PR #16 合并，HEAD `ba39c93b4818e54b95b27e2c6565e36b3d676f0e`，Merge Commit `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`，Main CI Run `45559795518` 双平台 359/359 全绿，Tag Publish Job `139026054533` PASS，Tag Object `56578f1b790ea4356cb671cdf1e3348cbd85f9ca` / Peeled `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`；PR #15 已按 `CLOSED / SUPERSEDED / NOT_MERGED` 关闭）。
 - [`docs/release-evidence/v3.0.1.json`](./release-evidence/v3.0.1.json)：Standards `v3.0.1` 正式发布凭证（保留历史不可变，PR #13 候选来源 + PR #14 最终修复与合并来源，Main CI Run `45099701154` 全绿，Tag Object `a712e1689dbd62dc87ecb166e60cc17b6c7fa1c4` / Peeled `4facfdcd17a3003f04e7deaa3dbdcb320ff82afa`）。
 - [`docs/release-evidence/std019-final-release.json`](./release-evidence/std019-final-release.json)：Standards `v3.0.0` 正式发布凭证（保留历史不可变，PR #10 合并，Main CI Run `42996232217` 全绿，Tag Object `8256bb384e62894219db0992a2cb57e16d4fa8cd` / Peeled `8b223019c254e0edeb94576b94af46c1e48b0316`）。

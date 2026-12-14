@@ -1488,6 +1488,16 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         self.assertEqual(errs_comb, [])
         self.assertTrue(meta_comb.get("pr_fallback_verified"))
 
+    def test_b15_live_github_historical_pr_identity(self) -> None:
+        """Live integration remains mandatory for CI and non-personal profiles."""
+        import yaml
+        project = yaml.safe_load((ROOT / "engineering-manifest.yaml").read_text(encoding="utf-8"))["project"]
+        if (project.get("release_profile") == "PERSONAL_LOCAL"
+                and not os.environ.get("CI") and os.environ.get("STANDARDS_LIVE_GITHUB") != "1"):
+            self.skipTest("PERSONAL_LOCAL: set STANDARDS_LIVE_GITHUB=1 for live GitHub integration")
+        pr_id = "42843964061"
+        head_sha = "336114861b2c720106a6076956eef08c9cd6ded7"
+        feat_branch = "feat/standards-baseline-sync-governance"
         # --- 真实 CLI 集成测试：模拟当前运行于 main Workflow (GITHUB_REF_NAME=main) ---
         # 正式调用 verify_github_ci_runs()，直连 GitHub Actions 真实 Run 42843964061 与真实 PR #9 API
         orig_ref_name = os.environ.get("GITHUB_REF_NAME")

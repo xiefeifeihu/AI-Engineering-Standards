@@ -804,6 +804,7 @@ def build_handoff_payload(
     today_date = now_iso[:10]
 
     # Project ID, repository, and version
+    proj_obj = {}
     manifest_path = project_root / "engineering-manifest.yaml"
     project_id = "ai-engineering-standards"
     repository = "xiefeifeihu/AI-Engineering-Standards"
@@ -873,9 +874,9 @@ def build_handoff_payload(
     raw_pr_status = candidate_pr_status if candidate_pr_status is not None else pr_status
     if raw_pr_status is not None:
         effective_pr_status = str(raw_pr_status).strip().upper()
-        if effective_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED"):
+        if effective_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED", "NO_PR"):
             errors.append(
-                f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, or CLOSED"
+                f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
         effective_pr_status = "DRAFT"
@@ -968,7 +969,16 @@ def build_handoff_payload(
         or (current_ver_evidence.get("last_verified_ci_commit") if current_ver_evidence else None)
     )
 
-    if effective_pr_status == "DRAFT":
+    if effective_pr_status == "NO_PR":
+        if proj_obj.get("release_profile") != "PERSONAL_LOCAL" or any(
+            item is not None for item in (eff_cand_pr_number, candidate_pr_head,
+                                         candidate_pr_merge_event, candidate_pr_draft)
+        ):
+            errors.append("CANDIDATE_PR_INVALID_LOCAL_IDENTITY")
+        pr_state_str = "NO_PR"
+        pr_draft_bool = False
+        cand_release_status = "CANDIDATE"
+    elif effective_pr_status == "DRAFT":
         if candidate_pr_draft is False:
             errors.append(
                 "CANDIDATE_PR_DRAFT_CONFLICT: candidate_pr_status='DRAFT' conflicts with candidate_pr_draft=False"
@@ -1142,7 +1152,7 @@ def build_handoff_payload(
             "python tools/validate-schemas.py",
         ],
         "immediate_next_steps": [
-            "核验远端 Draft PR CI 状态与 ChatGPT 独立审核结论",
+            "复核本地校验记录与正式签发授权" if effective_pr_status == "NO_PR" else "核验远端 Draft PR CI 状态与 ChatGPT 独立审核结论",
             "严禁仅凭旧会话聊天摘要推断当前 Git、CI 或 Runtime 状态",
         ],
     }
@@ -1219,9 +1229,11 @@ def build_handoff_payload(
     doc_approval = "IN_REVIEW"
 
     pr_head = eff_cand_pr_head
-    pr_label = f"PR #{eff_cand_pr_number}" if eff_cand_pr_number is not None else "当前候选 PR"
+    pr_label = f"PR #{eff_cand_pr_number}" if eff_cand_pr_number is not None else ("本地候选" if effective_pr_status == "NO_PR" else "当前候选 PR")
     if pending_verifications is not None:
         pending_text = pending_verifications
+    elif effective_pr_status == "NO_PR":
+        pending_text = "核验本地测试记录与发布范围，未执行远端 CI 不标记通过。"
     elif is_current_version_released:
         pending_text = f"正式版本 v{resolved_version} 已发布并完成核验。"
     elif ci_run.get("verification_status") == "PASS":
@@ -1502,7 +1514,9 @@ def build_handoff_payload(
                 f"- **PR 草稿标记 (`PR_DRAFT`)**：`{str(pr_draft_bool).lower()}`",
                 f"- **当前候选 PR Base (`candidate_pr_base`)**：`{eff_cand_pr_base}`",
                 f"- **当前候选 Commit (`candidate_commit`)**：`{code_candidate_commit}`",
+                "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
                 "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`GITHUB_PR_API_REQUIRED`（实时 PR HEAD 与 PR 状态通过 GitHub PR API / Actions Event 在线核验，不自引用静态写入）",
+                "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
                 "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`GITHUB_STEP_SUMMARY`（实时 PR HEAD 与 CI Run ID 由 CI Runtime 与 Step Summary 记录）",
                 f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
                 f"- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`{latest_rel_tag}`",
@@ -1705,7 +1719,7 @@ def main() -> None:
     parser.add_argument("--pr-number", type=int, default=None, help="Legacy alias for --candidate-pr-number")
     parser.add_argument("--pr-status", default=None, help="Legacy alias for --candidate-pr-status (DRAFT, OPEN, MERGED)")
     parser.add_argument("--candidate-pr-number", type=int, default=None, help="Current candidate PR number")
-    parser.add_argument("--candidate-pr-status", default=None, help="Current candidate PR status (DRAFT, OPEN, MERGED, CLOSED)")
+    parser.add_argument("--candidate-pr-status", default=None, help="Current candidate PR status (DRAFT, OPEN, MERGED, CLOSED, NO_PR)")
     parser.add_argument("--candidate-pr-head", default=None, help="Current candidate PR HEAD commit SHA")
     parser.add_argument("--candidate-pr-base", default=None, help="Current candidate PR base branch (must be 'main')")
     parser.add_argument("--candidate-pr-draft", choices=["true", "false"], default=None, help="Current candidate PR draft flag (true/false)")
@@ -1907,16 +1921,9 @@ def main() -> None:
         )
         mismatches.extend([f"[PR9_SCOPE] {m}" for m in pr9_mismatches])
 
-        if args.task_id and args.task_id not in (
-            "STANDARDS-BASELINE-SYNC-GOVERNANCE-IMPLEMENTATION-001",
-            "Std-019-V3-0-0-POST-RELEASE-CLOSEOUT",
-            "Std-020-CONSUMER-FEEDBACK-TOOLCHAIN-REMEDIATION",
-            "Std-023-POST-RELEASE-EVIDENCE-CLOSEOUT",
-            "Std-026-v3-0-2-post-release-closeout",
-        ):
-            expected_task_id = args.task_id
-        else:
-            expected_task_id = snapshot_evidence.get("task_id", "Std-018-V3-0-0-REISSUE-CURRENT-BASELINE-HANDOFF-ALIGNMENT")
+        # The current task is checked at the top level. The historical section
+        # must always match its own evidence, regardless of the current task.
+        expected_task_id = snapshot_evidence["task_id"]
 
         if args.task_id:
             m_top_task = re.search(r'^TASK_ID=([^\r\n]+)', actual_content, re.M)

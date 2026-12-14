@@ -1,5 +1,7 @@
 # AI Engineering Standards — 编码智能体工程治理入口 (AGENTS.md)
 
+**个人日常发布**按 [STD-032 §1.3](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) 执行。仅在明确声明 PERSONAL_LOCAL 且单人本机自用时，以下远端 CI、PR、云端审批、完整发布流水线与验收包要求不适用。团队、正式规范签发、文档晋升与消费端锁变更仍遵循专项规则。
+
 > **权威性声明**：本文件 (`AGENTS.md`) 是 `AI-Engineering-Standards` 仓库的项目级编码智能体（Claude Code、Codex、Antigravity 等）统一规则入口。本仓库是全平台工程规范的**唯一事实源 (Single Source of Truth)**（覆盖 `STD-001` 至 `STD-035`；精确版本与锁定状态以 [`VERSION`](./VERSION)、[`standards.lock.json`](./standards.lock.json) 及 [`docs/当前权威基线.md`](./docs/当前权威基线.md) 为准，禁止在说明文档中手工硬编码版本号）。
 
 ---
@@ -8,7 +10,7 @@
 
 - **A. 开始工作先核验 Git 和 Standards**：每次开始任务前，必须首先核验当前 Git 分支、HEAD Commit、工作区修改状态（`git status -sb`），以及 `VERSION`、`standards.lock.json` 与 `HEAD Commit`。
 - **B. Standards 是统一规范唯一事实源**：`AI-Engineering-Standards` 是统一规范唯一事实源。下游仓库仅维护 Thin Reference 与机器门禁，不得复制完整 Standards 正文，不得在 `AGENTS.md` / `CLAUDE.md` / `README.md` 中手工写死固定版本号。
-- **C. 保护正式 main 与分支安全 (`STD-034`)**：严禁直接在未经验证的 `main` 分支上随意提交或开发。所有开发必须从干净基线创建独立分支。向 `origin/main` 同步前必须通过本地校验与测试，且必须等待目标 Commit 在 GitHub Actions 上的真实远端 CI 全绿；涉及跨文档/规范语义或破坏性 Schema 变更时，必须完成独立 ChatGPT 审核与 Owner 批准（`D2=APPROVED`）；严禁强推（`git push --force`）、严禁绕过分支保护、严禁伪造测试。
+- **C. 保护正式 main 与分支安全 (`STD-034`)**：严禁直接在未经验证的 `main` 分支上随意提交或开发。所有开发必须从干净基线创建独立分支。向 `origin/main` 同步前必须通过本地校验与测试，团队发布还必须等待目标 Commit 在 GitHub Actions 上的真实远端 CI 全绿；涉及跨文档/规范语义或破坏性 Schema 变更时，必须完成独立 ChatGPT 审核与 Owner 批准（`D2=APPROVED`）；严禁强推（`git push --force`）、严禁绕过分支保护、严禁伪造测试。
 - **D. 保护现有工作区**：严禁覆盖、丢弃或清理工作区中已有的未提交修改或历史验收成果。严禁使用 `git reset --hard`、`git clean -fd`、`git push --force`。
 - **E. 严格遵守跨仓修改边界**：严格遵循仓库边界（`STD-002` / `STD-017` / `STD-034`），未经任务显式授权不得跨仓修改其他工程（AI-Hub、AI-KB、Sidecar、VTIP）。
 - **F. 不提交 Secrets、生产报告正文和私人配置**：严格执行零密钥准则（`STD-007`），不得向 Git 或交付包提交任何密钥、Token、私钥或私人配置。

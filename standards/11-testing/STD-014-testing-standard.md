@@ -2,13 +2,15 @@
 
 ```text
 STANDARD_ID=STD-014
-VERSION=2.11.0
+VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=AI-Engineering-Standards、AI-Engineering-Hub 及跨工程自动化测试
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-30
+LAST_UPDATED=2026-12-14
 RELATED_STANDARDS=STD-001, STD-007, STD-009, STD-010, STD-015, STD-016, STD-019, STD-020, STD-023, STD-031, STD-032, STD-033, STD-034, STD-035
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。在功能分支实跑测试与密钥扫描，保留命令、退出码和日志，无需远端复跑或单独生成覆盖报告。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

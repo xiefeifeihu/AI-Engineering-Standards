@@ -2,13 +2,15 @@
 
 ```text
 STANDARD_ID=STD-015
-VERSION=2.11.0
+VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=所有 Web UI 控制台、前端脚本与端到端用户旅程的自动化回归与真实验收
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-30
+LAST_UPDATED=2026-12-14
 RELATED_STANDARDS=STD-014, STD-016, STD-018, STD-019, STD-031, STD-032, STD-034, STD-035
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。前端变更在隔离环境执行一次真实浏览器冒烟，生产只读检查不得产生业务写入。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

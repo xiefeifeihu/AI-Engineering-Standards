@@ -2,15 +2,17 @@
 
 ```text
 STANDARD_ID=STD-033
-VERSION=2.11.0
+VERSION=2.12.0
 STATUS=ACTIVE
 TASK_ID=AI-Platform-026-ENGINEERING-GOVERNANCE-FINALIZATION
 ROLE=PLATFORM_ENGINEERING_GOVERNANCE_FINALIZATION
 SCOPE=跨项目统一验证中心 (Platform Verification Center)、五维运行时验收矩阵 (Identity / Runtime / Dependency / Network Topology / Business Smoke)、统一工程生命周期契约 (Engineering Lifecycle Contract: PLAN -> ... -> FEEDBACK)、证据 Schema (platform-verification.schema.json)、验证大盘 (Verify Dashboard) 及 STD-031/STD-032/STD-033 协同治理关系
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-30
+LAST_UPDATED=2026-12-14
 RELATED_STANDARDS=STD-001, STD-003, STD-005, STD-012, STD-014, STD-015, STD-016, STD-019, STD-030, STD-031, STD-032, STD-034, STD-035
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。日常发布不要求平台验证中心、完整阶段矩阵或独立验收包。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

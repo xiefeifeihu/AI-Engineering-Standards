@@ -1,42 +1,42 @@
 ---
 document_id: "DOC-AI-ENGINEERING-STANDARDS-CROSS-SESSION-HANDOFF-001"
-document_version: "3.0.2"
+document_version: "3.1.0"
 project_id: "ai-engineering-standards"
 document_type: "CROSS_SESSION_HANDOFF"
 status: "IN_REVIEW"
-applies_to_release: "v3.0.2"
-last_updated: "2026-11-25"
+applies_to_release: "v3.1.0"
+last_updated: "2026-12-14"
 supersedes: null
-change_summary: "自动采集生成任务 Std-026-v3-0-2-post-release-closeout 跨会话交接文档 (STD-020 v2.0.0)"
+change_summary: "自动采集生成任务 Std-027-PERSONAL-LOCAL 跨会话交接文档 (STD-020 v2.0.0)"
 history_reference: null
 primary_entrypoint: true
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-content_sha256: "sha256:40737fa8746a37232ce3b6feb61fb74e30d5f566cbf28671f93f8f0197c34107"
+content_sha256: "sha256:710a29c02bbcdcf4041147897d20d69ac574d378378e8dc9ffcafe64ad465e29"
 approval_scope: "AI_APPROVABLE"
 approval_status: "IN_REVIEW"
 ---
 
-# 跨会话工作交接 (Std-026-v3-0-2-post-release-closeout)
+# 跨会话工作交接 (Std-027-PERSONAL-LOCAL)
 
 ```text
-TASK_ID=Std-026-v3-0-2-post-release-closeout
-VERSION=v3.0.2
+TASK_ID=Std-027-PERSONAL-LOCAL
+VERSION=v3.1.0
 HANDOFF_TYPE=DURABLE
-STATUS=COMPLETED
-COMMIT_HASH=5a0d6f9a95e2e81a3a5c0ab56abb2d348a4cbe1c
-CAPTURED_AT=2026-11-25T08:12:22Z
-CONTENT_SHA256=sha256:9b393331ceb8987a761c85e1fcae57b5d028b73e055bfbb050ebe47c7dd138fc
+STATUS=IN_PROGRESS
+COMMIT_HASH=cc2c9574f204ccd265de22ba33a0e0062a331b51
+CAPTURED_AT=2026-12-14T05:50:04Z
+CONTENT_SHA256=sha256:807b75981dd8734f7baff54a3cb45997b1d6db32f74a1c53dcdfb6d282bdc5a2
 ```
 
 > **强制重核验约束 (`STD-020` §3)**：新会话接手时必须重新核验实时工程事实（Git、Standards 锁定、CI 与 Runtime），严禁仅凭旧聊天摘要推断当前状态。
 
 ## 1. 当前 Git 状态与分支身份 (`git_state`)
-- **当前分支 (`branch`)**：`docs/std-026-v3-0-2-post-release-closeout`
-- **当前快照 Commit (`snapshot_commit`)**：`5a0d6f9a95e2e81a3a5c0ab56abb2d348a4cbe1c`
-- **本地 HEAD (`local_head`)**：`5a0d6f9a95e2e81a3a5c0ab56abb2d348a4cbe1c`
-- **远端 main (`remote_head`)**：`0c1b48a1a6ac2f205ca77b2c34665704f44044f6`
+- **当前分支 (`branch`)**：`feat/std-027-personal-local`
+- **当前快照 Commit (`snapshot_commit`)**：`cc2c9574f204ccd265de22ba33a0e0062a331b51`
+- **本地 HEAD (`local_head`)**：`cc2c9574f204ccd265de22ba33a0e0062a331b51`
+- **远端 main (`remote_head`)**：`cc2c9574f204ccd265de22ba33a0e0062a331b51`
 - **工作区干净状态 (`worktree_clean`)**：`false`
-- **Git 状态摘要 (`status_summary`)**：`## docs/std-026-v3-0-2-post-release-closeout...origin/main [ahead 1]`
+- **Git 状态摘要 (`status_summary`)**：`## feat/std-027-personal-local`
 
 ## 2. 当前 Standards 锁定 (`standards_lock`)
 - **规范仓库 (`repository`)**：`xiefeifeihu/AI-Engineering-Standards`
@@ -46,27 +46,27 @@ CONTENT_SHA256=sha256:9b393331ceb8987a761c85e1fcae57b5d028b73e055bfbb050ebe47c7d
 - **Peeled Commit (`peeled_commit`)**：`0c1b48a1a6ac2f205ca77b2c34665704f44044f6`
 
 ## 3. 实际测试结果汇总 (`test_results`)
-- **核验状态 (`verification_status`)**：`PASS`
+- **核验状态 (`verification_status`)**：`NOT_RUN`
 - **执行命令 (`command`)**：`python -m unittest discover -s tests -v`
-- **退出码 (`exit_code`)**：`0`
-- **通过 / 失败用例数**：`359 / 0`
-- **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
+- **退出码 (`exit_code`)**：`None`
+- **通过 / 失败用例数**：`0 / 0`
+- **证据引用 (`evidence_ref`)**：`NONE`
 
 ## 4. 远端 CI 关联 (`ci_run`)
-- **Run ID (`run_id`)**：`45559795518`
-- **Push Run ID**：`45559795518`
-- **PR Run ID**：`45556433037`
+- **Run ID (`run_id`)**：`None`
+- **Push Run ID**：`None`
+- **PR Run ID**：`None`
 - **工作流 (`workflow`)**：`.github/workflows/standards-ci.yml`
-- **关联 Commit (`commit`)**：`0c1b48a1a6ac2f205ca77b2c34665704f44044f6`
-- **核验状态 (`verification_status`)**：`PASS`
+- **关联 Commit (`commit`)**：`NOT_VERIFIABLE`
+- **核验状态 (`verification_status`)**：`NOT_VERIFIABLE`
 - **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
 
 ### 4.1 六项 CI / 快照核心概念区分 (`STD-034` / `STD-035`)
 - **1. 基线源 Commit**：`9687f961b22df612c4311961e06fc1c1fd508c37`
-- **2. Git 快照观测时间**：`2026-11-25T08:12:22Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
-- **3. 最近一次已验证 CI Commit**：`0c1b48a1a6ac2f205ca77b2c34665704f44044f6`（Run 45559795518 Push / Run 45556433037 当前候选 PR 双平台全绿，359 tests PASS）
-- **4. 当前候选 Commit**：`ba39c93b4818e54b95b27e2c6565e36b3d676f0e`
-- **5. 当前待验证事项**：正式版本 v3.0.2 已发布并完成核验。
+- **2. Git 快照观测时间**：`2026-12-14T05:50:04Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
+- **3. 最近一次已验证 CI Commit**：`NOT_VERIFIABLE`
+- **4. 当前候选 Commit**：`cc2c9574f204ccd265de22ba33a0e0062a331b51`
+- **5. 当前待验证事项**：核验本地测试记录与发布范围，未执行远端 CI 不标记通过。
 - **6. 历史 CI 记录**：Run 42169418901, 42169424617, 42177850321, 42177858136, 42553441590, 42553446392, 42571376296, 42571381569, 42583709325, 42583717591, 42747292971, 42760791748, 42763704495, 42763710456, 42772211734, 42772217074, 42783497089, 42783504258, 42800374434, 42800383714, 42835602231, 42835611644, 42843755347, 42843964061（避免每次记录 CI 无限触发基线变更）
 
 ### 4.2 PR9 历史发布凭证 (PR9_HISTORICAL_RELEASE_EVIDENCE)
@@ -170,14 +170,26 @@ CONTENT_SHA256=sha256:9b393331ceb8987a761c85e1fcae57b5d028b73e055bfbb050ebe47c7d
 - **Main CI 平台作业**：Ubuntu `139020496211` / Windows `139020496643`
 - **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
 
+### 4.6 当前发布候选状态与实时 PR 身份 (CURRENT_CANDIDATE_PR)
+- **任务编号 (`task_id`)**：`Std-027-PERSONAL-LOCAL`
+- **候选版本 (`candidate_version`)**：`3.1.0`
+- **当前候选 PR 编号 (`candidate_pr_number`)**：`NOT_ASSIGNED`
+- **当前候选 PR 状态 (`candidate_pr_status`)**：`NO_PR`
+- **PR 状态标记 (`PR_STATE`)**：`NO_PR`
+- **PR 草稿标记 (`PR_DRAFT`)**：`false`
+- **当前候选 PR Base (`candidate_pr_base`)**：`main`
+- **当前候选 Commit (`candidate_commit`)**：`cc2c9574f204ccd265de22ba33a0e0062a331b51`
+- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`
+- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`
+- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-14T05:50:04Z`
+- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.0.2`
+- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（待 本地候选 经独立审查与 Owner 批准合入 main 后由 main CI 自动签发 v3.1.0 Tag）
+
 ## 5. 已完成事项 (`completed_items`)
-- [x] Verified official v3.0.2 release (PR #16 Merge Commit 0c1b48a1a6ac2f205ca77b2c34665704f44044f6, Tag v3.0.2 Object 56578f1b790ea4356cb671cdf1e3348cbd85f9ca -> Peeled 0c1b48a1a6ac2f205ca77b2c34665704f44044f6, Main CI Run 45559795518 Ubuntu 139020496211 / Windows 139020496643 359/359 OK, Tag Publish Job 139026054533 PASS) and created docs/release-evidence/v3.0.2.json.
-- [x] Advanced Standards self-lock (standards.lock.json & engineering-manifest.yaml) to v3.0.2 while preserving v3.0.1 in previous_locks and keeping v3.0.0/v3.0.1 tags and release evidence immutable.
-- [x] Refreshed README.md, CHANGELOG.md, docs/DOCUMENT-INDEX.md, docs/当前权威基线.md, docs/CROSS-SESSION-HANDOFF.md, and added Std-025/Std-026 task handoffs without altering 14 IN_REVIEW documents or D10-D12.
+- [x] 明确个人本机四步发布、无 PR 候选身份及本地记录校验。
 
 ## 6. 未完成事项 (`pending_items`)
-- [ ] ChatGPT Independent Reviewer review of Std-026 Draft PR diff and dual-platform CI checks before Owner merge.
-- [ ] Owner & ChatGPT review/signoff on 14 IN_REVIEW governed documents (4 AI_APPROVABLE, 10 OWNER_MANDATORY) and ADRs D10-D12.
+- [ ] 核验最终提交及本地测试结果。正式签发与下游锁变更另行授权。
 
 ## 7. 阻断项 (`blockers`)
 - 当前无 `BLOCK` 阻断项。
@@ -211,5 +223,5 @@ CONTENT_SHA256=sha256:9b393331ceb8987a761c85e1fcae57b5d028b73e055bfbb050ebe47c7d
    - `python tools/validate-schemas.py`
 
 ### 10.3 立即执行事项 (`immediate_next_steps`)
-   - 核验远端 Draft PR CI 状态与 ChatGPT 独立审核结论
+   - 复核本地校验记录与正式签发授权
    - 严禁仅凭旧会话聊天摘要推断当前 Git、CI 或 Runtime 状态

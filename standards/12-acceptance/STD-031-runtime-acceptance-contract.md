@@ -2,13 +2,15 @@
 
 ```text
 STANDARD_ID=STD-031
-VERSION=2.11.0
+VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级运行时验收契约 (AI-Hub, AI-KB, Sidecar, VTIP)、统一生命周期阶段 (SOURCE, BUILD, PACKAGE, DEPLOY, RUNTIME_VERIFY, SMOKE_TEST, PRODUCTION_READY)、技术中立性探针 (严禁绑定Docker)、统一验收报文与组件故障隔离
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-30
+LAST_UPDATED=2026-12-14
 RELATED_STANDARDS=STD-001, STD-005, STD-012, STD-014, STD-015, STD-017, STD-030, STD-032, STD-033, STD-034, STD-035
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。运行态验收以真实生产只读冒烟为准，无需完整旅程或标签。不得据此宣称人工验收。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

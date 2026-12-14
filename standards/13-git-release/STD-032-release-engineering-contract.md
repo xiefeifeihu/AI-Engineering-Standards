@@ -2,11 +2,11 @@
 
 ```text
 STANDARD_ID=STD-032
-VERSION=2.11.0
+VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级 CI/CD 与发布工程契约、统一 ReleaseProfile 分级发布架构 (PERSONAL_LOCAL, MAINTAINER_RELEASE, HIGH_ASSURANCE) (AI-Engineering-Hub, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)、12阶段标准发布流水线、审批交接契约、多部署模式适配、五态Commit一致性证明、强制自动化门禁、制品不可变性与技术中立回滚契约
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-30
+LAST_UPDATED=2026-12-14
 RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019, STD-030, STD-031, STD-033, STD-034, STD-035
 ```
 
@@ -23,10 +23,37 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 
 为解决不同工程场景（单人开发、团队协作、高保障生产）治理成本与安全要求的平衡问题，全平台统一建立三类 ReleaseProfile。受管工程必须在 `engineering-manifest.yaml` 或发布审批策略中显式声明所采用的 Profile，严禁未经声明隐式降级：
 
-1. **`PERSONAL_LOCAL`（单人所有者本地生产模式）**：
-   - **适用场景**：开发者个人控制并运行于本机（Windows 11 / WSL2 / Docker、Linux 桌面或单机进程）的项目（如 AI-Engineering-Hub、AI-KB、个人测试 Sidecar）。
-   - **角色与权限**：同一自然人可以同时为开发者、GitHub 仓库所有者和本机生产发布操作者。**不要求建立 PR**：Agent 可在经授权的仓库直接更新 `main`；必须先通过发布前本地验证，推送后再由远端 `main` CI 独立验证；受保护分支若禁止直接推送必须遵守现有 GitHub 权限策略，不得强推或绕过保护。代码合入与生产部署授权严格分离。
-   - **免除要求**：不强制要求第二个独立审批人、GitHub Environment Required Reviewers、Prevent Self-review、独立硬件签名密钥、RSA-PSS 本地审批工具、分布式防重放签名服务或 12 个物理独立执行器。
+<a id="personal-local"></a>
+
+1. **`PERSONAL_LOCAL`（单人本机自用）**。仅适用于单一所有者、无外部协作且仅在其本机或 WSL 运行的日常发布。以受控 engineering-manifest.yaml 的 project.release_profile 为准，策略冲突、声明缺失或范围不符时阻断简化流程。不得因远端失败自动降级。
+   - **默认入口**。一个本地脚本串行执行下列四步，任一步失败返回非零并停止后续发布。GitHub 仅作代码备份。无需 GitHub Actions 触发或全绿、自托管 Runner 注册或隔离运维、PR、ghcr.io 推送、云端审批、正式标签、12 阶段、七组门禁或日常 Acceptance ZIP。不得要求补造旧格式字段。
+   - **① verify**。从干净功能分支记录完整 HEAD，实跑单元、契约、集成测试及 STD-007 密钥扫描（含待推送历史）。相对上一运行版本有前端变更或无法排除时，在隔离环境执行一次真实浏览器冒烟。无前端改动须记录差异依据。所有必测项有实际断言且退出码为 0，空跑、跳过、失败、超时或缺证据均阻断。
+   - **② 合入与备份**。核对仓库、权限、工作区及远端最新 main。本地 git merge --ff-only 合入已测提交，若分叉则回功能分支整合后重测。执行 git push origin main，读取远端 refs/heads/main 确认等于已测 HEAD。推送失败或身份漂移禁止部署。发布前记录当前在运行的上一版本完整提交或固定 prev 镜像并确认可恢复。涉及数据变化时先验证备份与恢复，无法安全回滚则停止。
+   - **③ deploy**。仅在已有本机部署授权内，从干净 main 再核对 HEAD，构建时注入 BUILD_COMMIT=HEAD，在本机或 WSL 重建并重启。构建身份读取自制品，禁止用期望值伪装实测值。
+   - **④ smoke**。重启后自动对实际本机生产入口执行无副作用的只读请求，检查 /health 健康语义、运行服务独立返回的 LIVE_COMMIT == BUILD_COMMIT == HEAD 以及核心接口或页面可达且内容符合预期。禁止用候选端口、模拟或仅 HTTP 200 代替。切换后部署失败、冒烟失败或超时立即调用同一脚本的一键 rollback 恢复上一版，复查健康、旧提交和核心功能。回滚成功仍报告本次失败，恢复失败立即阻断并通知所有者。不得改写 Git 历史。
+   - **记录与边界**。本地保留脱敏命令、顺序、退出码、提交、回滚点与原始日志。可用 tools/validate_personal_local.py 校验成功记录，结构有效不证明执行。严禁伪造测试或提交、提交密钥/.env/生产敏感数据、跨仓越权、丢弃未提交修改、强推或绕过保护。自动化通过不等于人工验收，未经本人明确确认不得标记 HUMAN_ACCEPTED。
+   - **适用优先级**。上述四步取代本文后续通用发布流程及相关规范中冲突的日常发布要求。NON_RUNTIME_ARTIFACT 无服务时以实际制品构建、内容及消费契约校验替代部署和生产冒烟，不伪造运行身份。正式 Standards 标签签发、锁升级和文档晋升不是日常服务发布。
+   - **迁移**。各仓按自身兼容矩阵和授权切换脚本。旧版策略明确启用时继续按原契约验证，不能将旧策略失败转换为四步成功。默认流程不调用旧审批和两阶段校验器。恢复旧策略即可退回原流程。
+
+2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
+   - **适用场景**：多人协同开发工程。
+   - **协作机制**：标准本身不要求 PR。可由有权限的 Maintainer 在现有仓库规则下把受审代码提交到 `main`，依赖独立 `main` CI 与真实维护者授权发布；组织现存强制代码审查或分支保护不得绕过。团队审批和生产发布权限不得因取消 PR 而被取消。
+
+3. **`HIGH_ASSURANCE`（高保障严格发布模式）**：
+   - **适用场景**：对发布完整性与密码学审计有极高要求的关键环境。
+   - **安全机制**：完整保留 `STD-032 v2.6.0` 规范的 12 阶段物理生命周期、独立审批身份、RSA-PSS 硬件密钥签名核验、防重放及 Fail Closed 严格阻断机制。
+   - **禁止降级**：绝不允许因为存在 PERSONAL_LOCAL 模式而削弱 HIGH_ASSURANCE 的安全约束。
+
+---
+
+#### 可选本地记录校验
+
+在消费项目根目录执行 `python <Standards>/tools/validate_personal_local.py <记录.json>`。仅用于服务成功路径，失败日志另存。记录含 project_id、head、previous_commit（上一版源提交）、tested_commit、remote_main、build_commit、live_commit，均使用真实身份，提交为完整小写 SHA。read_only 为 true，health_path 为 /health。ui_changed 为布尔值，false 时附 diff_ref。runs 依次记录 unit、contract、integration、secrets、browser（仅界面变更）、merge、push、rollback_ready、deploy、health、live、core，每项含 name、command、log_ref 和整数 exit_code。命令与日志需脱敏。该格式不承载人工验收。
+
+本仓候选基线与交接生成器支持 `--candidate-pr-status NO_PR`，只接受显式个人模式和未分配 PR 的候选记录。指定 `--require-live-pr` 时仍须真实核验。个人本地自检保留历史身份契约断言，联网复验历史 PR 可设置 `STANDARDS_LIVE_GITHUB=1`，CI 环境仍执行。
+
+### 兼容附录：仅显式保留旧个人审批契约时适用
+
    - **支持的审批模式**：
      1) `OWNER_LOCAL_CONSENT`（交互确认模式）：每次部署需所有者当次明确交互确认（`OWNER_LOCAL_CONSENT_RECORDED`），严禁编码智能体伪造。
      2) `AUTO_AFTER_GREEN`（全绿自动化发布模式）：个人本机明确声明的自动部署策略。不强制每次人工交互弹窗，但必须在以下 **10 项全绿门禁 (10 Mandatory Green Gates)** 全部无条件满足并完成机器取证后，才允许受控执行器自动推进生产部署与冒烟验收：
@@ -41,17 +68,6 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
         - **门禁 9 (CONTROLLED_WSL_EXECUTOR)**：必须由受控本地 WSL 执行器执行生产容器替换，严禁云端直接触碰生产环境。
         - **门禁 10 (HEALTH_AND_SMOKE_RUNNABLE)**：部署前确认真实生产探针、自动化回归脚本和回滚执行器均已就绪；**不允许凭“可运行”宣称生产验收已成功**。部署后必须执行 §2.2 的第二阶段。
    - **安全与审计属性**：`AUTO_AFTER_GREEN_VERIFIED` 仅表示允许开始受控生产部署。十项发布前机器门禁任一失败必须阻断部署。部署之后的 `POST_DEPLOY_REAL_ACCEPTANCE` 是另一个独立且不可省略的门禁；失败时不可打正式 Tag，必须执行故障处置或回滚，不得借发布前测试覆盖失败事实。
-
-2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
-   - **适用场景**：多人协同开发工程。
-   - **协作机制**：标准本身不要求 PR。可由有权限的 Maintainer 在现有仓库规则下把受审代码提交到 `main`，依赖独立 `main` CI 与真实维护者授权发布；组织现存强制代码审查或分支保护不得绕过。团队审批和生产发布权限不得因取消 PR 而被取消。
-
-3. **`HIGH_ASSURANCE`（高保障严格发布模式）**：
-   - **适用场景**：对发布完整性与密码学审计有极高要求的关键环境。
-   - **安全机制**：完整保留 `STD-032 v2.6.0` 规范的 12 阶段物理生命周期、独立审批身份、RSA-PSS 硬件密钥签名核验、防重放及 Fail Closed 严格阻断机制。
-   - **禁止降级**：绝不允许因为存在 PERSONAL_LOCAL 模式而削弱 HIGH_ASSURANCE 的安全约束。
-
----
 
 ## 1. 规范目标与架构原则 (Purpose & Architecture Principles)
 
@@ -95,7 +111,7 @@ SOURCE ──► DEV_TEST ──► SECURITY_SCAN ──► BUILD ──► PACK
 ---
 
 
-### 2.1 阶段执行形式：HIGH_ASSURANCE 12 阶段与 PERSONAL_LOCAL 7 组逻辑门禁
+### 2.1 阶段执行形式：HIGH_ASSURANCE 12 阶段与旧版 PERSONAL_LOCAL 7 组逻辑门禁
 
 1. **HIGH_ASSURANCE 严格 12 阶段**：必须按标准时序因果律依次执行 12 个独立物理阶段。
 2. **PERSONAL_LOCAL 7 组逻辑门禁 (7 Logical Gate Groups)**：允许将 12 阶段合并为 7 组可追溯的逻辑核验门禁，不需要为生成报告而模拟 12 个独立物理进程；签名独立性只适用于显式选择的签名模式，不能移植为本机所有者交互模式的前置条件：
@@ -144,7 +160,7 @@ SOURCE ──► DEV_TEST ──► SECURITY_SCAN ──► BUILD ──► PACK
 
 ### 4.0 ReleaseProfile 与审批模式映射规则
 1. **HIGH_ASSURANCE**：审批模式必须为 `GITHUB_ENVIRONMENT_REVIEW` 或 `LOCAL_AUTHORIZED_KEY`。必须执行严格的独立人工审查与密码学签名验证。
-2. **PERSONAL_LOCAL**：审批模式支持配置为 `OWNER_LOCAL_CONSENT` 或 `AUTO_AFTER_GREEN`（亦支持经配置的 `LOCAL_AUTHORIZED_KEY` / `GITHUB_ENVIRONMENT_REVIEW`）。`OWNER_LOCAL_CONSENT` 要求所有者当次真实交互且绑定完整任务与制品身份，但不要求第二审批人、独立硬件签名或 GitHub Required Reviewers；`AUTO_AFTER_GREEN` 由独立核验真实机器证据的受控本地执行器在十项门禁满足后自动放行，不要求每次人工点击。
+2. **PERSONAL_LOCAL（仅旧版契约）**：审批模式支持配置为 `OWNER_LOCAL_CONSENT` 或 `AUTO_AFTER_GREEN`（亦支持经配置的 `LOCAL_AUTHORIZED_KEY` / `GITHUB_ENVIRONMENT_REVIEW`）。`OWNER_LOCAL_CONSENT` 要求所有者当次真实交互且绑定完整任务与制品身份，但不要求第二审批人、独立硬件签名或 GitHub Required Reviewers；`AUTO_AFTER_GREEN` 由独立核验真实机器证据的受控本地执行器在十项门禁满足后自动放行，不要求每次人工点击。
 3. **MAINTAINER_RELEASE**：审批模式允许为 `MAINTAINER_APPROVAL` 或 `GITHUB_ENVIRONMENT_REVIEW`。
 
 ### 4.1 严禁单凭布尔值冒充正式审批

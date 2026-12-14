@@ -2,12 +2,14 @@
 
 ```text
 STANDARD_ID=STD-017
-VERSION=2.10.0
+VERSION=2.11.0
 STATUS=ACTIVE
 SCOPE=AI Engineering 平台下所有独立 Git 代码仓库
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-10-29
+LAST_UPDATED=2026-12-14
 ```
+
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。按功能分支验证、本地合入、推送核对、保留回滚点执行。§3–4 的远端 CI 与标签不作日常门禁。§5 正式规范签发另行处理。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：

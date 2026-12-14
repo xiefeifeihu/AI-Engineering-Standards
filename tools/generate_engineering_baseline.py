@@ -1394,9 +1394,9 @@ def build_engineering_baseline(
     )
     if raw_cand_pr_status is not None:
         effective_pr_status = str(raw_cand_pr_status).strip().upper()
-        if effective_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED"):
+        if effective_pr_status not in ("DRAFT", "OPEN", "MERGED", "CLOSED", "NO_PR"):
             errors.append(
-                f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, or CLOSED"
+                f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
         effective_pr_status = "DRAFT"
@@ -1466,7 +1466,16 @@ def build_engineering_baseline(
                 verified_merge_commit = m_sha
                 verified_merged_by = m_by
 
-    if effective_pr_status == "DRAFT":
+    if effective_pr_status == "NO_PR":
+        if proj_info.get("release_profile") != "PERSONAL_LOCAL" or any(
+            item is not None for item in (eff_cand_pr_number, candidate_pr_head,
+                                         candidate_pr_merge_event, candidate_pr_draft)
+        ):
+            errors.append("CANDIDATE_PR_INVALID_LOCAL_IDENTITY")
+        pr_state_str = "NO_PR"
+        pr_draft_bool = False
+        release_status_str = "CANDIDATE"
+    elif effective_pr_status == "DRAFT":
         if candidate_pr_draft is False:
             errors.append(
                 "CANDIDATE_PR_DRAFT_CONFLICT: candidate_pr_status='DRAFT' conflicts with candidate_pr_draft=False"
@@ -1487,7 +1496,7 @@ def build_engineering_baseline(
         pr_draft_bool = False
         release_status_str = "BLOCKED"
 
-    pr_label = f"PR #{eff_cand_pr_number}" if eff_cand_pr_number is not None else "当前候选 PR"
+    pr_label = f"PR #{eff_cand_pr_number}" if eff_cand_pr_number is not None else ("本地候选" if effective_pr_status == "NO_PR" else "当前候选 PR")
     has_explicit_cand_pr = any(
         x is not None
         for x in (
@@ -1573,8 +1582,8 @@ def build_engineering_baseline(
         "pr_draft": pr_draft_bool,
         "candidate_pr_base": eff_cand_pr_base,
         "candidate_commit": code_candidate_commit,
-        "live_pr_head_source": "GITHUB_PR_API_REQUIRED",
-        "ci_runtime_record": "GITHUB_STEP_SUMMARY",
+        "live_pr_head_source": "NOT_APPLICABLE" if effective_pr_status == "NO_PR" else "GITHUB_PR_API_REQUIRED",
+        "ci_runtime_record": "NOT_APPLICABLE" if effective_pr_status == "NO_PR" else "GITHUB_STEP_SUMMARY",
         "observed_at": now_iso,
         "release_status": release_status_str,
     }
@@ -1610,6 +1619,8 @@ def build_engineering_baseline(
     test_count_clause = f", {effective_test_count} tests" if effective_test_count is not None else ""
     if ci_summary:
         summary_text = ci_summary
+    elif effective_pr_status == "NO_PR" and effective_ci_status != "PASS":
+        summary_text = "本地候选未核验远端 CI，本地测试单独记录。"
     elif not is_standards_release_scope:
         if effective_ci_status == "PASS":
             if effective_push_run and effective_pr_run:
@@ -2246,7 +2257,9 @@ def build_engineering_baseline(
             f"- **PR 草稿标记 (`PR_DRAFT`)**：`{str(pr_draft_bool).lower()}`",
             f"- **当前候选 PR Base (`candidate_pr_base`)**：`{eff_cand_pr_base}`",
             f"- **当前候选 Commit (`candidate_commit`)**：`{code_candidate_commit}`",
+            "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
             "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`GITHUB_PR_API_REQUIRED`（通过 GitHub PR API / Actions Event 在线核验 `candidate_commit` 为实时 PR HEAD 祖先，不自引用静态写入）",
+            "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
             "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`GITHUB_STEP_SUMMARY`（实时 PR HEAD 与 CI Run ID 由 CI Runtime 与 Step Summary 记录）",
             f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
             f"- **当前发布状态 (`RELEASE_STATUS`)**：`{release_status_str}`",
@@ -2279,7 +2292,9 @@ def build_engineering_baseline(
             f"- **PR 草稿标记 (`PR_DRAFT`)**：`{str(pr_draft_bool).lower()}`",
             f"- **当前候选 PR Base (`candidate_pr_base`)**：`{eff_cand_pr_base}`",
             f"- **当前候选 Commit (`candidate_commit`)**：`{code_candidate_commit}`",
+            "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
             "- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`GITHUB_PR_API_REQUIRED`",
+            "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`" if effective_pr_status == "NO_PR" else
             "- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`GITHUB_STEP_SUMMARY`",
             f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
             f"- **当前发布状态 (`RELEASE_STATUS`)**：`{release_status_str}`",
@@ -2322,10 +2337,10 @@ def main() -> None:
     parser.add_argument("--ci-summary", default=None, help="CI fact summary")
     parser.add_argument("--pending-verifications", default=None, help="Pending verifications statement")
     parser.add_argument("--test-count", type=int, default=None, help="Expected test count for verification")
-    parser.add_argument("--pr-status", default=None, help="Legacy alias for --candidate-pr-status (DRAFT, OPEN, MERGED, CLOSED)")
+    parser.add_argument("--pr-status", default=None, help="Legacy alias for --candidate-pr-status (DRAFT, OPEN, MERGED, CLOSED, NO_PR)")
     parser.add_argument("--pr-number", type=int, default=None, help="Legacy alias for --candidate-pr-number")
     parser.add_argument("--candidate-pr-number", type=int, default=None, help="Current candidate PR number (decoupled from historical evidence)")
-    parser.add_argument("--candidate-pr-status", default=None, help="Current candidate PR status (DRAFT, OPEN, MERGED, CLOSED)")
+    parser.add_argument("--candidate-pr-status", default=None, help="Current candidate PR status (DRAFT, OPEN, MERGED, CLOSED, NO_PR)")
     parser.add_argument("--candidate-pr-head", default=None, help="Current candidate PR HEAD commit SHA")
     parser.add_argument("--candidate-pr-base", default=None, help="Current candidate PR base branch (must be 'main')")
     parser.add_argument("--candidate-pr-draft", choices=["true", "false"], default=None, help="Current candidate PR draft flag (true/false)")

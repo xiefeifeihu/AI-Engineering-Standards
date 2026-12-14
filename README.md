@@ -1,5 +1,7 @@
 # AI工程标准库（AI Engineering Standards）
 
+**个人日常发布**按 [STD-032 §1.3](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) 执行。仅在明确声明 PERSONAL_LOCAL 且单人本机自用时，以下远端 CI、PR、云端审批、完整发布流水线与验收包要求不适用。团队、正式规范签发、文档晋升与消费端锁变更仍遵循专项规则。
+
 跨工程共享的架构、研发、测试、文档、发布、证据与运行契约权威源。首个消费端试点为 `AI-Engineering-Hub`；其他工程是否接入由各工程后续决策。
 
 本项目是跨工程架构、研发、测试、文档、发布、证据和运行契约的**唯一规范权威源（Single Source of Truth）**。`VERSION` 表示当前工作分支声明的基线版本；正式发布版本以官方 `main` 上的 Annotated Tag、Tag Object SHA、Peeled Commit 和 main CI 为准。当前官方正式发布版本为 [`v3.0.2`](./docs/release-evidence/v3.0.2.json)（Tag Object SHA: `56578f1b790ea4356cb671cdf1e3348cbd85f9ca`，Peeled Commit: `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`，main CI Run `45559795518` 双平台 359 项测试全绿，Tag Publish Job `139026054533` PASS；历史正式版本 [`v3.0.1`](./docs/release-evidence/v3.0.1.json)（Tag Object SHA: `a712e1689dbd62dc87ecb166e60cc17b6c7fa1c4`，Peeled Commit: `4facfdcd17a3003f04e7deaa3dbdcb320ff82afa`，main CI Run `45099701154` 336 项测试全绿）与 `v3.0.0` 保持不可变）。
@@ -48,9 +50,9 @@
 | [`STD-025`](./standards/08-model-governance/STD-025-owner-action-execution-contract.md) | **所有者动作执行契约（Owner Action Execution Contract）** | 控制平面决策、Resource Owner 校验执行、独占租约、幂等恢复、零敏感凭据、事实结果与 Hub 独立验证 |
 | [`STD-026`](./standards/08-model-governance/STD-026-model-scout-and-challenger-contract.md) | **模型侦察与挑战者契约（Model Scout and Challenger Contract）** | 候选模型侦察源注册、可用性分级、公正挑战战役、冻结公平性规范、微基准测试、记忆衰减与晋升建议 |
 | [`STD-031`](./standards/12-acceptance/STD-031-runtime-acceptance-contract.md) | **运行时验收契约（Runtime Acceptance Contract）** | 跨项目运行时验收契约、技术中立探针与统一验收报文 |
-| [`STD-032`](./standards/13-git-release/STD-032-release-engineering-contract.md) | **AI 平台发布工程契约（AI Platform Release Engineering Contract）** | 12阶段发布生命周期、五态Commit一致性、强制门禁、Artifact与Git Tag及回滚规范 |
+| [`STD-032`](./standards/13-git-release/STD-032-release-engineering-contract.md) | **AI 平台发布工程契约（AI Platform Release Engineering Contract）** | 个人本机四步发布、团队与高保障发布、五态Commit一致性、强制门禁、Artifact与Git Tag及回滚规范 |
 | [`STD-033`](./standards/12-acceptance/STD-033-platform-verification-governance.md) | **平台验证治理规范（Platform Verification Governance）** | 跨项目平台验证中心、五维运行时验收矩阵、统一工程生命周期契约 (14阶段)、证据Schema与验证大盘治理 |
-| [`STD-034`](./standards/00-governance/STD-034-coding-agent-execution-governance.md) | **编程智能体执行治理规范（Coding Agent Execution Governance）** | 跨工程编程智能体规则契约、`standards.lock.json` 四元组锁定、11步受控升级状态机与双层审批防伪造契约 |
+| [`STD-034`](./standards/00-governance/STD-034-coding-agent-execution-governance.md) | **编程智能体执行治理规范（Coding Agent Execution Governance）** | 个人模式门禁分流、跨工程编程智能体规则契约、`standards.lock.json` 四元组锁定、11步受控升级状态机与双层审批防伪造契约 |
 | [`STD-035`](./standards/17-documentation/STD-035-documentation-lifecycle.md) | **工程文档生命周期与权威基线规范（Documentation Lifecycle & Baseline）** | 12类正式工程文档契约、`ENGINEERING_BASELINE` 自动综合视图、生命周期与审批状态解耦及 17 项集合校验 |
 
 ---
