@@ -50,7 +50,7 @@ class LocalContract(unittest.TestCase):
             root = Path(tmp)
             def check(text, strict=False):
                 return verify_candidate_pr_section(text, "9.0.0", project_root=root,
-                                                   verify_live_pr=True, require_live_pr=strict)[0]
+                                                   verify_live_pr=True, apply_actions_policy=True, require_live_pr=strict)[0]
             manifest = root / "engineering-manifest.yaml"
             self.assertTrue(check(section))
             manifest.write_text("project: {release_profile: PERSONAL_LOCAL}", encoding="utf-8")

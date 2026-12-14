@@ -926,6 +926,7 @@ def verify_current_candidate_pr_facts(
     simulate_pr_error: Optional[str] = None,
     simulate_event_data: Optional[Dict[str, Any]] = None,
     return_details: bool = False,
+    apply_actions_policy: bool = False,
 ):
     """Delegate CURRENT_CANDIDATE_PR verification to the shared F13+F14 contract in release_evidence."""
     errs, live_details, live_status = verify_candidate_pr_section(
@@ -938,6 +939,7 @@ def verify_current_candidate_pr_facts(
         expected_facts=expected_facts,
         verify_live_pr=verify_live_pr,
         require_live_pr=require_live_pr,
+        apply_actions_policy=apply_actions_policy,
         is_current_version_released=is_current_version_released,
         simulate_pr_data=simulate_pr_data,
         simulate_pr_error=simulate_pr_error,
@@ -2662,6 +2664,7 @@ def main() -> None:
                 expected_facts=exp_cand_pr_facts or None,
                 verify_live_pr=True,
                 require_live_pr=args.require_live_pr,
+                apply_actions_policy=True,
                 is_current_version_released=is_cur_ver_rel,
                 return_details=True,
             )

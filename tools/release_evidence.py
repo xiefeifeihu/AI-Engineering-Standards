@@ -2271,6 +2271,7 @@ def verify_candidate_pr_section(
     simulate_pr_data: Optional[Dict[str, Any]] = None,
     simulate_pr_error: Optional[str] = None,
     simulate_event_data: Optional[Dict[str, Any]] = None,
+    apply_actions_policy: bool = False,
 ) -> Tuple[List[str], Optional[Dict[str, Any]], Optional[str]]:
     """Shared verifier for the CURRENT_CANDIDATE_PR section in both Baseline and Handoff (F13 + F14).
 
@@ -2314,7 +2315,7 @@ def verify_candidate_pr_section(
 
     # Only an explicitly validated personal NO_PR push can lack a PR in Actions.
     # A caller requiring live identity always takes precedence.
-    if verify_live_pr and os.environ.get("GITHUB_ACTIONS") == "true":
+    if apply_actions_policy and verify_live_pr and os.environ.get("GITHUB_ACTIONS") == "true":
         if rec_pr_status != "NO_PR" or os.environ.get("GITHUB_EVENT_NAME") != "push":
             require_live_pr = True
 
