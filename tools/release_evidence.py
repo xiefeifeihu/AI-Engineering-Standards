@@ -2312,6 +2312,12 @@ def verify_candidate_pr_section(
     rec_cand_commit = _extract_unique("candidate_commit", r"candidate_commit[^:：\n]*?[:：]\s*`([0-9a-f]{40})`")
     rec_rel_status = _extract_unique("RELEASE_STATUS", r"RELEASE_STATUS[^:：\n]*?[:：]\s*`([A-Z_]+)`")
 
+    # Only an explicitly validated personal NO_PR push can lack a PR in Actions.
+    # A caller requiring live identity always takes precedence.
+    if verify_live_pr and os.environ.get("GITHUB_ACTIONS") == "true":
+        if rec_pr_status != "NO_PR" or os.environ.get("GITHUB_EVENT_NAME") != "push":
+            require_live_pr = True
+
     if rec_ver is not None and rec_ver != version_str:
         errors.append(
             f"CANDIDATE_PR_VERSION_MISMATCH: committed candidate_version='{rec_ver}' != VERSION='{version_str}'"

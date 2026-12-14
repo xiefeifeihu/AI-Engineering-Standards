@@ -69,14 +69,14 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python tools/generate_engineering_baseline.py --project-root . --scope standards-release --verify-only --require-live-pr
+          python tools/generate_engineering_baseline.py --project-root . --scope standards-release --verify-only
 
       - name: Verify Automated Cross-Session Handoff Contract (STD-020)
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python tools/generate_handoff.py --project-root . --task-id Std-026-v3-0-2-post-release-closeout --verify-only --require-live-pr
+          python tools/generate_handoff.py --project-root . --task-id Std-027-PERSONAL-LOCAL --verify-only
 
       - name: Record Live Runtime PR & CI Facts to Step Summary (F13 / F14)
         if: always()

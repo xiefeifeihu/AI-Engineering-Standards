@@ -1,4 +1,6 @@
 """Synthetic records test validation only. No service is deployed."""
+import os
+from unittest.mock import patch
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,7 +54,12 @@ class LocalContract(unittest.TestCase):
             manifest = root / "engineering-manifest.yaml"
             self.assertTrue(check(section))
             manifest.write_text("project: {release_profile: PERSONAL_LOCAL}", encoding="utf-8")
-            self.assertEqual(check(section), [])
+            with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="push"):
+                self.assertEqual(check(section), [])
+                self.assertTrue(check(section, True))
+                self.assertTrue(check(section.replace("NO_PR", "OPEN")))
+            with patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_EVENT_NAME="pull_request"):
+                self.assertTrue(check(section))
             self.assertTrue(check(section, True))
             self.assertTrue(check(section.replace("NOT_ASSIGNED", "20")))
             self.assertTrue(check(section.replace("`CANDIDATE`", "`RELEASED`")))

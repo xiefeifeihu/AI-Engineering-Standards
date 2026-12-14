@@ -2064,7 +2064,7 @@ def main() -> None:
                 historical_candidate_commits=hist_cand_shas,
                 expected_facts=exp_cand_facts or None,
                 verify_live_pr=True,
-                require_live_pr=bool(args.require_live_pr or os.environ.get("GITHUB_ACTIONS") == "true"),
+                require_live_pr=args.require_live_pr,
                 is_current_version_released=active_ev_is_current_released,
                 return_details=True,
             )
