@@ -1,0 +1,604 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://standards.local/shared-infra-ownership-transition.schema.json",
+  "title": "Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0 Candidate)",
+  "description": "Machine-verifiable contract schema governing the TRANSITION and EFFECTIVE ownership states between ai-engineering-hub (shared AI infrastructure) and ai-kb-infra (personal knowledge services), Cloud CPA official HTTPS endpoint enforcement, standalone Vault isolation, transition gates, and the six migration red lines.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "contract_standard",
+    "target_standards_version",
+    "ownership_state",
+    "shared_ai_infrastructure",
+    "personal_knowledge_services",
+    "cloud_cpa_policy",
+    "vault_isolation",
+    "migration_red_lines",
+    "transition_criteria"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": "1.0.0"
+    },
+    "contract_standard": {
+      "const": "STD-002"
+    },
+    "target_standards_version": {
+      "type": "string",
+      "pattern": "^3\\.(?:[2-9]|[1-9][0-9]+)\\.[0-9]+$",
+      "description": "Target Standards SemVer release version (3.2.0 candidate or later minor/patch)"
+    },
+    "ownership_state": {
+      "type": "string",
+      "enum": [
+        "TRANSITION",
+        "EFFECTIVE"
+      ],
+      "description": "Explicit two-state ownership model within the single v3.2.0 contract version"
+    },
+    "evaluated_at": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$"
+    },
+    "shared_ai_infrastructure": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cpa-local",
+        "cpa-cloud",
+        "ollama",
+        "shared-vault-owner",
+        "shared-quota-governance"
+      ],
+      "properties": {
+        "cpa-local": {
+          "$ref": "#/$defs/shared_infra_resource"
+        },
+        "cpa-cloud": {
+          "$ref": "#/$defs/shared_infra_resource"
+        },
+        "ollama": {
+          "$ref": "#/$defs/shared_infra_resource"
+        },
+        "shared-vault-owner": {
+          "$ref": "#/$defs/shared_infra_resource"
+        },
+        "shared-quota-governance": {
+          "$ref": "#/$defs/shared_infra_resource"
+        }
+      }
+    },
+    "personal_knowledge_services": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ai-kb-control",
+        "ai-kb-ragflow",
+        "personal_knowledge_assets",
+        "external_ai_policy"
+      ],
+      "properties": {
+        "ai-kb-control": {
+          "$ref": "#/$defs/personal_knowledge_resource"
+        },
+        "ai-kb-ragflow": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/personal_knowledge_resource"
+            },
+            {
+              "type": "object",
+              "required": [
+                "private_data_services"
+              ],
+              "properties": {
+                "private_data_services": {
+                  "type": "array",
+                  "uniqueItems": true,
+                  "minItems": 4,
+                  "allOf": [
+                    { "contains": { "const": "elasticsearch" } },
+                    { "contains": { "const": "minio" } },
+                    { "contains": { "const": "mysql" } },
+                    { "contains": { "const": "redis" } }
+                  ],
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "elasticsearch",
+                      "minio",
+                      "mysql",
+                      "redis"
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "personal_knowledge_assets": {
+          "$ref": "#/$defs/personal_knowledge_resource"
+        },
+        "external_ai_policy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/personal_knowledge_resource"
+            },
+            {
+              "type": "object",
+              "required": [
+                "hub_override_forbidden"
+              ],
+              "properties": {
+                "hub_override_forbidden": {
+                  "const": true
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "cloud_cpa_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "official_endpoint",
+        "transport_mode",
+        "legacy_tunnel_status",
+        "legacy_tunnel_restoration_forbidden",
+        "deprecated_scripts",
+        "forbidden_tunnel_ports",
+        "active_tunnel_ports"
+      ],
+      "properties": {
+        "official_endpoint": {
+          "const": "https://cpa.in.ecarx.eu.org/v1",
+          "description": "Official private direct HTTPS entrypoint for Cloud CPA"
+        },
+        "transport_mode": {
+          "const": "PRIVATE_DIRECT_HTTPS"
+        },
+        "legacy_tunnel_status": {
+          "const": "PERMANENTLY_DEPRECATED"
+        },
+        "legacy_tunnel_restoration_forbidden": {
+          "const": true
+        },
+        "deprecated_scripts": {
+          "type": "array",
+          "uniqueItems": true,
+          "contains": {
+            "const": "scripts/cpa/cloud-cpa-tunnel.cmd"
+          },
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "forbidden_tunnel_ports": {
+          "type": "array",
+          "uniqueItems": true,
+          "allOf": [
+            { "contains": { "const": 18317 } },
+            { "contains": { "const": 18318 } }
+          ],
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 65535
+          }
+        },
+        "active_tunnel_ports": {
+          "type": "array",
+          "maxItems": 0,
+          "items": {
+            "type": "integer"
+          },
+          "description": "Must remain empty; restoring 18317/18318 SSH tunnels is strictly forbidden"
+        }
+      }
+    },
+    "vault_isolation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "service_id",
+        "deployment_mode",
+        "bind_address",
+        "port",
+        "mtls_required",
+        "monotonic_revocation_enabled",
+        "audit_log_append_only",
+        "hub_app_plaintext_credential_mount",
+        "symlink_privilege_expansion_detected",
+        "compatibility_aliases"
+      ],
+      "properties": {
+        "service_id": {
+          "const": "shared-vault-owner"
+        },
+        "deployment_mode": {
+          "const": "STANDALONE_LOOPBACK_SERVICE"
+        },
+        "bind_address": {
+          "const": "127.0.0.1"
+        },
+        "port": {
+          "const": 8443
+        },
+        "mtls_required": {
+          "const": true
+        },
+        "monotonic_revocation_enabled": {
+          "type": "boolean"
+        },
+        "audit_log_append_only": {
+          "type": "boolean"
+        },
+        "hub_app_plaintext_credential_mount": {
+          "const": false,
+          "description": "Hub main app container MUST NEVER mount LocalConfig or plaintext credential directories"
+        },
+        "symlink_privilege_expansion_detected": {
+          "const": false,
+          "description": "No symlink/junction privilege expansion permitted"
+        },
+        "compatibility_aliases": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "aikb_env_prefix",
+            "aikb_uri_scheme",
+            "readonly_fallback_active"
+          ],
+          "properties": {
+            "aikb_env_prefix": {
+              "const": "AIKB_VAULT_*"
+            },
+            "aikb_uri_scheme": {
+              "const": "aikb-vault://"
+            },
+            "readonly_fallback_active": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "migration_red_lines": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "no_directory_relocation",
+        "preserved_host_paths",
+        "no_d_ai_infra_directory",
+        "no_plaintext_localconfig_zip",
+        "no_hub_plaintext_credential_mount",
+        "no_symlink_privilege_expansion",
+        "downstream_lock_official_annotated_tag_only"
+      ],
+      "properties": {
+        "no_directory_relocation": {
+          "const": true
+        },
+        "preserved_host_paths": {
+          "type": "array",
+          "uniqueItems": true,
+          "minItems": 4,
+          "allOf": [
+            { "contains": { "const": "D:\\AI-KB\\Models\\" } },
+            { "contains": { "const": "D:\\AI-KB\\Runtime\\" } },
+            { "contains": { "const": "D:\\AI-KB\\Backup\\" } },
+            { "contains": { "const": "D:\\AI-KB\\LocalConfig\\" } }
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 3
+          }
+        },
+        "no_d_ai_infra_directory": {
+          "const": true
+        },
+        "no_plaintext_localconfig_zip": {
+          "const": true
+        },
+        "no_hub_plaintext_credential_mount": {
+          "const": true
+        },
+        "no_symlink_privilege_expansion": {
+          "const": true
+        },
+        "downstream_lock_official_annotated_tag_only": {
+          "const": true
+        }
+      }
+    },
+    "transition_criteria": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_approvals",
+        "decoupling_tests",
+        "legacy_aikb_ops_writers_stopped",
+        "vault_standalone_handover_verified",
+        "no_hub_plaintext_credential_mount_verified",
+        "cloud_cpa_direct_https_verified"
+      ],
+      "properties": {
+        "owner_approvals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "DECISION-STD",
+            "DECISION-M2",
+            "DECISION-M3",
+            "DECISION-M4",
+            "DECISION-M5"
+          ],
+          "properties": {
+            "DECISION-STD": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M2": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M3": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M4": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M5": { "$ref": "#/$defs/decision_approval_status" }
+          }
+        },
+        "decoupling_tests": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "suite_id",
+            "status",
+            "required_case_ids",
+            "tests_passed",
+            "tests_failed",
+            "tests_skipped"
+          ],
+          "properties": {
+            "suite_id": {
+              "type": "string",
+              "minLength": 3
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "NOT_RUN",
+                "IN_PROGRESS",
+                "PASS",
+                "FAIL",
+                "BLOCK"
+              ]
+            },
+            "required_case_ids": {
+              "type": "array",
+              "uniqueItems": true,
+              "minItems": 10,
+              "maxItems": 10,
+              "allOf": [
+                { "contains": { "const": "T01" } },
+                { "contains": { "const": "T02" } },
+                { "contains": { "const": "T03" } },
+                { "contains": { "const": "T04" } },
+                { "contains": { "const": "T05" } },
+                { "contains": { "const": "T06" } },
+                { "contains": { "const": "T07" } },
+                { "contains": { "const": "T08" } },
+                { "contains": { "const": "T09" } },
+                { "contains": { "const": "T10" } }
+              ],
+              "items": {
+                "type": "string",
+                "pattern": "^T(0[1-9]|10)$"
+              }
+            },
+            "tests_passed": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10
+            },
+            "tests_failed": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "tests_skipped": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "evidence_ref": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        },
+        "legacy_aikb_ops_writers_stopped": {
+          "type": "boolean"
+        },
+        "vault_standalone_handover_verified": {
+          "type": "boolean"
+        },
+        "no_hub_plaintext_credential_mount_verified": {
+          "type": "boolean"
+        },
+        "cloud_cpa_direct_https_verified": {
+          "type": "boolean"
+        }
+      }
+    }
+  },
+  "$defs": {
+    "decision_approval_status": {
+      "type": "string",
+      "enum": [
+        "PENDING",
+        "IN_REVIEW",
+        "OWNER_APPROVED",
+        "REJECTED",
+        "BLOCKED"
+      ]
+    },
+    "shared_infra_resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "owner_repo",
+        "lifecycle_authority",
+        "legacy_aikb_writes_disabled"
+      ],
+      "properties": {
+        "owner_repo": {
+          "const": "ai-engineering-hub"
+        },
+        "lifecycle_authority": {
+          "type": "string",
+          "enum": [
+            "STAGED_TAKEOVER",
+            "SOLE_AUTHORITATIVE_OWNER"
+          ]
+        },
+        "legacy_aikb_writes_disabled": {
+          "const": true
+        },
+        "endpoint": {
+          "type": "string"
+        }
+      }
+    },
+    "personal_knowledge_resource": {
+      "type": "object",
+      "additionalProperties": true,
+      "required": [
+        "owner_repo",
+        "lifecycle_authority"
+      ],
+      "properties": {
+        "owner_repo": {
+          "const": "ai-kb-infra"
+        },
+        "lifecycle_authority": {
+          "const": "EXCLUSIVE_PERSONAL_KNOWLEDGE_OWNER"
+        },
+        "endpoint": {
+          "type": "string"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "ownership_state": {
+            "const": "TRANSITION"
+          }
+        },
+        "required": [
+          "ownership_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "vault_isolation": {
+            "properties": {
+              "compatibility_aliases": {
+                "properties": {
+                  "readonly_fallback_active": {
+                    "const": true
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "ownership_state": {
+            "const": "EFFECTIVE"
+          }
+        },
+        "required": [
+          "ownership_state"
+        ]
+      },
+      "then": {
+        "properties": {
+          "shared_ai_infrastructure": {
+            "properties": {
+              "cpa-local": {
+                "properties": {
+                  "lifecycle_authority": { "const": "SOLE_AUTHORITATIVE_OWNER" }
+                }
+              },
+              "cpa-cloud": {
+                "properties": {
+                  "lifecycle_authority": { "const": "SOLE_AUTHORITATIVE_OWNER" },
+                  "endpoint": { "const": "https://cpa.in.ecarx.eu.org/v1" }
+                },
+                "required": ["endpoint"]
+              },
+              "ollama": {
+                "properties": {
+                  "lifecycle_authority": { "const": "SOLE_AUTHORITATIVE_OWNER" }
+                }
+              },
+              "shared-vault-owner": {
+                "properties": {
+                  "lifecycle_authority": { "const": "SOLE_AUTHORITATIVE_OWNER" },
+                  "endpoint": { "const": "https://127.0.0.1:8443" }
+                },
+                "required": ["endpoint"]
+              },
+              "shared-quota-governance": {
+                "properties": {
+                  "lifecycle_authority": { "const": "SOLE_AUTHORITATIVE_OWNER" }
+                }
+              }
+            }
+          },
+          "vault_isolation": {
+            "properties": {
+              "monotonic_revocation_enabled": { "const": true },
+              "audit_log_append_only": { "const": true }
+            }
+          },
+          "transition_criteria": {
+            "properties": {
+              "owner_approvals": {
+                "properties": {
+                  "DECISION-STD": { "const": "OWNER_APPROVED" },
+                  "DECISION-M2": { "const": "OWNER_APPROVED" },
+                  "DECISION-M3": { "const": "OWNER_APPROVED" },
+                  "DECISION-M4": { "const": "OWNER_APPROVED" },
+                  "DECISION-M5": { "const": "OWNER_APPROVED" }
+                }
+              },
+              "decoupling_tests": {
+                "required": ["evidence_ref"],
+                "properties": {
+                  "status": { "const": "PASS" },
+                  "tests_passed": { "const": 10 },
+                  "tests_failed": { "const": 0 },
+                  "tests_skipped": { "const": 0 },
+                  "evidence_ref": {
+                    "type": "string",
+                    "minLength": 3
+                  }
+                }
+              },
+              "legacy_aikb_ops_writers_stopped": { "const": true },
+              "vault_standalone_handover_verified": { "const": true },
+              "no_hub_plaintext_credential_mount_verified": { "const": true },
+              "cloud_cpa_direct_https_verified": { "const": true }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

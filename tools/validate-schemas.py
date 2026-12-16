@@ -1509,6 +1509,174 @@ def test_samples():
     }
     jsonschema.validate(instance=rel_ev_sample, schema=rel_ev_schema)
 
+    # 27. Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0 Candidate)
+    with open(SCHEMAS_DIR / "shared-infra-ownership-transition.schema.json", "r", encoding="utf-8") as f:
+        ownership_schema = json.load(f)
+
+    sample_ownership_transition = {
+        "schema_version": "1.0.0",
+        "contract_standard": "STD-002",
+        "target_standards_version": "3.2.0",
+        "ownership_state": "TRANSITION",
+        "evaluated_at": "2026-12-16T12:00:00Z",
+        "shared_ai_infrastructure": {
+            "cpa-local": {
+                "owner_repo": "ai-engineering-hub",
+                "lifecycle_authority": "STAGED_TAKEOVER",
+                "legacy_aikb_writes_disabled": True,
+                "endpoint": "http://127.0.0.1:18117"
+            },
+            "cpa-cloud": {
+                "owner_repo": "ai-engineering-hub",
+                "lifecycle_authority": "STAGED_TAKEOVER",
+                "legacy_aikb_writes_disabled": True,
+                "endpoint": "https://cpa.in.ecarx.eu.org/v1"
+            },
+            "ollama": {
+                "owner_repo": "ai-engineering-hub",
+                "lifecycle_authority": "STAGED_TAKEOVER",
+                "legacy_aikb_writes_disabled": True,
+                "endpoint": "http://127.0.0.1:11434"
+            },
+            "shared-vault-owner": {
+                "owner_repo": "ai-engineering-hub",
+                "lifecycle_authority": "STAGED_TAKEOVER",
+                "legacy_aikb_writes_disabled": True,
+                "endpoint": "https://127.0.0.1:8443"
+            },
+            "shared-quota-governance": {
+                "owner_repo": "ai-engineering-hub",
+                "lifecycle_authority": "STAGED_TAKEOVER",
+                "legacy_aikb_writes_disabled": True
+            }
+        },
+        "personal_knowledge_services": {
+            "ai-kb-control": {
+                "owner_repo": "ai-kb-infra",
+                "lifecycle_authority": "EXCLUSIVE_PERSONAL_KNOWLEDGE_OWNER",
+                "endpoint": "http://127.0.0.1:18090"
+            },
+            "ai-kb-ragflow": {
+                "owner_repo": "ai-kb-infra",
+                "lifecycle_authority": "EXCLUSIVE_PERSONAL_KNOWLEDGE_OWNER",
+                "endpoint": "http://127.0.0.1:18080",
+                "private_data_services": ["elasticsearch", "minio", "mysql", "redis"]
+            },
+            "personal_knowledge_assets": {
+                "owner_repo": "ai-kb-infra",
+                "lifecycle_authority": "EXCLUSIVE_PERSONAL_KNOWLEDGE_OWNER"
+            },
+            "external_ai_policy": {
+                "owner_repo": "ai-kb-infra",
+                "lifecycle_authority": "EXCLUSIVE_PERSONAL_KNOWLEDGE_OWNER",
+                "hub_override_forbidden": True
+            }
+        },
+        "cloud_cpa_policy": {
+            "official_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+            "transport_mode": "PRIVATE_DIRECT_HTTPS",
+            "legacy_tunnel_status": "PERMANENTLY_DEPRECATED",
+            "legacy_tunnel_restoration_forbidden": True,
+            "deprecated_scripts": [
+                "scripts/cpa/cloud-cpa-tunnel.cmd",
+                "scripts/tunnel/cloud-cpa-tunnel.cmd",
+                "scripts/tunnel/cloud-cpa-tunnel.sh"
+            ],
+            "forbidden_tunnel_ports": [18317, 18318],
+            "active_tunnel_ports": []
+        },
+        "vault_isolation": {
+            "service_id": "shared-vault-owner",
+            "deployment_mode": "STANDALONE_LOOPBACK_SERVICE",
+            "bind_address": "127.0.0.1",
+            "port": 8443,
+            "mtls_required": True,
+            "monotonic_revocation_enabled": True,
+            "audit_log_append_only": True,
+            "hub_app_plaintext_credential_mount": False,
+            "symlink_privilege_expansion_detected": False,
+            "compatibility_aliases": {
+                "aikb_env_prefix": "AIKB_VAULT_*",
+                "aikb_uri_scheme": "aikb-vault://",
+                "readonly_fallback_active": True
+            }
+        },
+        "migration_red_lines": {
+            "no_directory_relocation": True,
+            "preserved_host_paths": [
+                "D:\\AI-KB\\Models\\",
+                "D:\\AI-KB\\Runtime\\",
+                "D:\\AI-KB\\Backup\\",
+                "D:\\AI-KB\\LocalConfig\\"
+            ],
+            "no_d_ai_infra_directory": True,
+            "no_plaintext_localconfig_zip": True,
+            "no_hub_plaintext_credential_mount": True,
+            "no_symlink_privilege_expansion": True,
+            "downstream_lock_official_annotated_tag_only": True
+        },
+        "transition_criteria": {
+            "owner_approvals": {
+                "DECISION-STD": "IN_REVIEW",
+                "DECISION-M2": "PENDING",
+                "DECISION-M3": "PENDING",
+                "DECISION-M4": "PENDING",
+                "DECISION-M5": "PENDING"
+            },
+            "decoupling_tests": {
+                "suite_id": "shared-infra-decoupling-t01-t10",
+                "status": "NOT_RUN",
+                "required_case_ids": ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"],
+                "tests_passed": 0,
+                "tests_failed": 0,
+                "tests_skipped": 0,
+                "evidence_ref": None
+            },
+            "legacy_aikb_ops_writers_stopped": True,
+            "vault_standalone_handover_verified": False,
+            "no_hub_plaintext_credential_mount_verified": True,
+            "cloud_cpa_direct_https_verified": True
+        }
+    }
+    jsonschema.validate(instance=sample_ownership_transition, schema=ownership_schema)
+
+    sample_ownership_effective = json.loads(json.dumps(sample_ownership_transition))
+    sample_ownership_effective["ownership_state"] = "EFFECTIVE"
+    for res_entry in sample_ownership_effective["shared_ai_infrastructure"].values():
+        res_entry["lifecycle_authority"] = "SOLE_AUTHORITATIVE_OWNER"
+    sample_ownership_effective["vault_isolation"]["compatibility_aliases"]["readonly_fallback_active"] = False
+    sample_ownership_effective["transition_criteria"] = {
+        "owner_approvals": {
+            "DECISION-STD": "OWNER_APPROVED",
+            "DECISION-M2": "OWNER_APPROVED",
+            "DECISION-M3": "OWNER_APPROVED",
+            "DECISION-M4": "OWNER_APPROVED",
+            "DECISION-M5": "OWNER_APPROVED"
+        },
+        "decoupling_tests": {
+            "suite_id": "shared-infra-decoupling-t01-t10",
+            "status": "PASS",
+            "required_case_ids": ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08", "T09", "T10"],
+            "tests_passed": 10,
+            "tests_failed": 0,
+            "tests_skipped": 0,
+            "evidence_ref": ".artifacts/acceptance/Std-030/decoupling-t01-t10.json"
+        },
+        "legacy_aikb_ops_writers_stopped": True,
+        "vault_standalone_handover_verified": True,
+        "no_hub_plaintext_credential_mount_verified": True,
+        "cloud_cpa_direct_https_verified": True
+    }
+    jsonschema.validate(instance=sample_ownership_effective, schema=ownership_schema)
+
+    bad_tunnel_sample = json.loads(json.dumps(sample_ownership_transition))
+    bad_tunnel_sample["cloud_cpa_policy"]["active_tunnel_ports"] = [18317]
+    try:
+        jsonschema.validate(instance=bad_tunnel_sample, schema=ownership_schema)
+        raise AssertionError("Failed negative test: legacy 18317 tunnel restoration was accepted!")
+    except jsonschema.ValidationError:
+        pass
+
     print(f"Sample validation PASS: Standards {(ROOT / 'VERSION').read_text().strip()}.")
     return True
 

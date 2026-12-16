@@ -14,7 +14,7 @@ supersedes: null
 change_summary: "登记 v3.1.0 正式发布和主线快进凭证，保留历史版本。"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: true
-content_sha256: "sha256:d0379637a286da1dcfa7644451a98a8734360d79f3f385c7baf563561bd6608f"
+content_sha256: "sha256:1edabf138de0771cb41f48674404256e89485a7074ff168f0a0a290064c9e456"
 ---
 
 
@@ -63,9 +63,10 @@ content_sha256: "sha256:d0379637a286da1dcfa7644451a98a8734360d79f3f385c7baf56356
   - `docs/TEST-ACCEPTANCE.md` (`DOC-STANDARDS-TEST-ACCEPTANCE`)
   - `docs/RELEASE-OPERATIONS.md` (`DOC-STANDARDS-RELEASE-OPERATIONS`)
   - `docs/DECISION-RECORD.md` (`DOC-STANDARDS-DECISION-RECORD`) — 另含 ADR `D10`、`D11`、`D12` 当前状态为 `IN_REVIEW`，待 Owner 审定。
-- **2 份 `OWNER_MANDATORY` 补充文档（`primary_entrypoint: false`, `status=IN_REVIEW`）**：
+- **3 份 `OWNER_MANDATORY` 补充文档（`primary_entrypoint: false`, `status=IN_REVIEW`）**：
   - `docs/Standards消费端接入与工具使用协议.md` (`DOC-STANDARDS-CONSUMER-PROTOCOL`)
   - `docs/migration/MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-v3.0.0.md` (`DOC-MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-V300`) — 其中 AI-Hub 首个消费端试点方案仍为 `PROPOSED / NOT_APPROVED`，须由 AI-Hub Owner 独立批准。
+  - `docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md` (`DOC-MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-V320`) — `STD-002 v2.0.0` (`v3.2.0` 候选) 共享 AI 基础设施所有权迁移指南，待 Owner 批准 `DECISION-STD` 与 `DECISION-M2`–`DECISION-M5`。
 - **历史基线参考说明（无需晋升 `ACTIVE`）**：`docs/architecture/ARTIFACT-GOVERNANCE-V1.1.md`、`docs/architecture/STANDARDS-V1-ARCHITECTURE.md`、`docs/audit/STANDARDS-V1-AUDIT.md`、`docs/migration/MIGRATION-GUIDE-STD-032-NO-PR-TWO-STAGE-v2.10.0.md`、`docs/migration/MIGRATION-GUIDE-STD-035.md` 与 `docs/目录导航.md` 为历史或导览材料（无 Formal Frontmatter）；`MIGRATION-GUIDE-AI-DRIVEN-TEST-GOVERNANCE-v2.11.0.md` 与 `PROPOSAL-CONTINUOUS-AI-TEST-CASE-GOVERNANCE.md` 保持 `SUPERSEDED`。
 
 ## 2. 补充规范、发布证据、接入协议与迁移资料（`primary_entrypoint: false`）
@@ -77,6 +78,7 @@ content_sha256: "sha256:d0379637a286da1dcfa7644451a98a8734360d79f3f385c7baf56356
 - [`docs/release-evidence/std019-final-release.json`](./release-evidence/std019-final-release.json)：Standards `v3.0.0` 正式发布凭证（保留历史不可变，PR #10 合并，Main CI Run `42996232217` 全绿，Tag Object `8256bb384e62894219db0992a2cb57e16d4fa8cd` / Peeled `8b223019c254e0edeb94576b94af46c1e48b0316`）。
 - [`docs/release-evidence/std018-current-snapshot.json`](./release-evidence/std018-current-snapshot.json) 与 [`docs/release-evidence/v3.0.0-reissue.json`](./release-evidence/v3.0.0-reissue.json)：`v3.0.0` 历史工程快照与 PR #9 发布过程凭证（保留历史不可变）。
 - [`docs/Standards消费端接入与工具使用协议.md`](./Standards消费端接入与工具使用协议.md)：共享工具、模板、版本锁定、CI 接入及升级回滚的消费端统一协议。
+- [`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](./migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)：`v3.2.0` 候选共享 AI 基础设施所有权迁移指南（`STD-002` 双态契约、Cloud CPA 直连 HTTPS、独立 Vault 隔离与六项红线）。
 - [`docs/migration/MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-v3.0.0.md`](./migration/MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-v3.0.0.md)：Standards 正式发布后以 AI-Hub 为首个消费端试点的迁移方案。
 - [`docs/目录导航.md`](./目录导航.md)：仓库目录和文件的中文（英文）职责导航。
 - [`docs/migration/MIGRATION-GUIDE-AI-DRIVEN-TEST-GOVERNANCE-v2.11.0.md`](./migration/MIGRATION-GUIDE-AI-DRIVEN-TEST-GOVERNANCE-v2.11.0.md)：`v2.11.0` AI 自主测试设计与持续用例治理迁移指南。
