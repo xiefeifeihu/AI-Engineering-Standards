@@ -1,15 +1,15 @@
 {
   "schema_version": "1.0.0",
   "repository": "xiefeifeihu/AI-Engineering-Standards",
-  "version": "3.1.0",
-  "tag": "v3.1.0",
-  "tag_object_sha": "fae1ecb5a2d992acaedae2eccd3b175966d5966c",
-  "peeled_commit": "a7fbbb90507519ac089ca9a805113e583d149249",
-  "locked_at": "2026-12-14T07:34:08Z",
-  "lock_reason": "v3.1.0 正式签发，main CI 49231914822 双平台通过，签发作业 151461712369。",
-  "approval_evidence_ref": "docs/release-evidence/v3.1.0.json",
-  "ci_run_id": "49231914822",
-  "ci_verification_status": "PASS",
+  "version": "3.2.0",
+  "tag": "v3.2.0",
+  "tag_object_sha": "dc4d2e088a539a057113d6f11de50cbb867c265c",
+  "peeled_commit": "837a2f00756905aceb902afb47dc36e248578bc3",
+  "locked_at": "2026-12-16T14:40:52Z",
+  "lock_reason": "v3.2.0 过渡契约正式签发 (STD-002 v2.0.0, DECISION-STD=APPROVED_CONDITIONAL, PERSONAL_LOCAL)",
+  "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
+  "ci_run_id": null,
+  "ci_verification_status": "NOT_VERIFIABLE",
   "previous_locks": [
     {
       "repository": "xiefeifeihu/AI-Engineering-Standards",
@@ -66,6 +66,16 @@
       "approval_evidence_ref": "docs/release-evidence/v3.0.2.json",
       "ci_run_id": "45559795518",
       "ci_verification_status": "PASS"
+    },
+    {
+      "repository": "xiefeifeihu/AI-Engineering-Standards",
+      "version": "3.1.0",
+      "tag": "v3.1.0",
+      "tag_object_sha": "fae1ecb5a2d992acaedae2eccd3b175966d5966c",
+      "peeled_commit": "a7fbbb90507519ac089ca9a805113e583d149249",
+      "locked_at": "2026-12-14T07:34:08Z",
+      "lock_reason": "v3.1.0 正式签发，main CI 49231914822 双平台通过，签发作业 151461712369。",
+      "approval_evidence_ref": "docs/release-evidence/v3.1.0.json"
     }
   ]
 }
