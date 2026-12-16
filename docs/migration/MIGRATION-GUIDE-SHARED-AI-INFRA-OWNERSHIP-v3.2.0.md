@@ -19,8 +19,8 @@ content_sha256: null
 
 # Standards v3.2.0 迁移指南：共享 AI 基础设施所有权迁移 (`STD-002` v2.0.0 候选)
 
-> **方案状态**：`CANDIDATE / IN_REVIEW / NOT_APPROVED`（须经 Owner 显式批准 `DECISION-STD` 及 `DECISION-M2`–`DECISION-M5` 后方可正式发布 `v3.2.0` 与切入 `EFFECTIVE`）。  
-> **当前正式锁定事实**：官方已发布并锁定的 Standards 正式版本仍为 `v3.1.0`（Annotated Tag Object SHA: `fae1ecb5a2d992acaedae2eccd3b175966d5966c`，Peeled Commit: `a7fbbb90507519ac089ca9a805113e583d149249`）。在正式发布 `v3.2.0` Annotated Tag 之前，严禁任何下游工程将 `standards.lock.json` 指向未发布分支或临时提交。  
+> **方案状态**：`CANDIDATE / IN_REVIEW / NOT_APPROVED`（须经 Owner 显式批准 `DECISION-STD` 及 `DECISION-M2`–`DECISION-M5` 后方可正式发布 `v3.2.0` 与切入 `EFFECTIVE`）。
+> **当前正式锁定事实**：官方已发布并锁定的 Standards 正式版本仍为 `v3.1.0`（Annotated Tag Object SHA: `fae1ecb5a2d992acaedae2eccd3b175966d5966c`，Peeled Commit: `a7fbbb90507519ac089ca9a805113e583d149249`）。在正式发布 `v3.2.0` Annotated Tag 之前，严禁任何下游工程将 `standards.lock.json` 指向未发布分支或临时提交。
 > **计划与任务标识**：`PROGRAM_ID=SHARED-AI-INFRASTRUCTURE-OWNERSHIP-MIGRATION` | `TASK_ID=Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT`。
 
 ---
