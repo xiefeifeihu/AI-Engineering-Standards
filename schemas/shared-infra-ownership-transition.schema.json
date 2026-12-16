@@ -329,6 +329,7 @@
       "properties": {
         "owner_approvals": {
           "type": "object",
+          "description": "Explicit Owner approval records. Composite mapping: DECISION-M3 = DECISION-M3-CPA AND DECISION-M3-OLLAMA; DECISION-M4 = DECISION-M4-VAULT.",
           "additionalProperties": false,
           "required": [
             "DECISION-STD",
@@ -341,7 +342,10 @@
             "DECISION-STD": { "$ref": "#/$defs/decision_approval_status" },
             "DECISION-M2": { "$ref": "#/$defs/decision_approval_status" },
             "DECISION-M3": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M3-CPA": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M3-OLLAMA": { "$ref": "#/$defs/decision_approval_status" },
             "DECISION-M4": { "$ref": "#/$defs/decision_approval_status" },
+            "DECISION-M4-VAULT": { "$ref": "#/$defs/decision_approval_status" },
             "DECISION-M5": { "$ref": "#/$defs/decision_approval_status" }
           }
         },

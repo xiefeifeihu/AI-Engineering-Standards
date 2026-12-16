@@ -92,6 +92,7 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
 
 1. **Owner 关键决策显式批准 (`owner_approvals`)**：
    - `DECISION-STD`（Standards 契约发布与归属变更批准）及全部里程碑决策 `DECISION-M2`、`DECISION-M3`、`DECISION-M4`、`DECISION-M5` 均须存在真实 Owner 批准记录（`OWNER_APPROVED`），严禁编码智能体自批。
+   - 子项显式映射规则：`DECISION-M3 = DECISION-M3-CPA AND DECISION-M3-OLLAMA`（CPA 与 Ollama 两项组件交接均须独立获批并完成实测冒烟，方可视为 `DECISION-M3` 达成）；`DECISION-M4 = DECISION-M4-VAULT`（独立 Vault 服务运维交接获批并完成实测冒烟）。
 2. **`T01`–`T10` 跨仓解耦验收全量通过 (`decoupling_tests`)**：
    - 全部 10 项解耦测试用例（`T01`、`T02`、`T03`、`T04`、`T05`、`T06`、`T07`、`T08`、`T09`、`T10`）须实际执行且全部 `PASS`（`tests_passed == 10`、`tests_failed == 0`、`tests_skipped == 0`），并绑定可核验的证据引用与 Commit SHA。
 3. **历史 AI-KB 共享设施写路径已彻底停机 (`legacy_aikb_ops_writers_stopped`)**：
