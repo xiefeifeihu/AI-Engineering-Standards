@@ -76,7 +76,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python tools/generate_handoff.py --project-root . --task-id Std-029-RELEASE-CLOSEOUT --verify-only
+          python tools/generate_handoff.py --project-root . --task-id Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT --verify-only
 
       - name: Record Live Runtime PR & CI Facts to Step Summary (F13 / F14)
         if: always()

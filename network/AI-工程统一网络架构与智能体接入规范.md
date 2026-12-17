@@ -1,5 +1,7 @@
 # AI 工程统一网络架构与智能体接入规范
 
+> **历史资料与当前有效规范界定（`STD-002 v2.0.0`）**：本规范中涉及 `AI-KB` 持有 `cpa-local`/`cpa-cloud` 或 `127.0.0.1:18317` Cloud CPA SSH 隧道的示例属于早期架构背景，**不得继续作为当前共享基础设施属主或 Cloud CPA 接入的运行指导**。当前有效属主、Cloud CPA 私有直连 HTTPS（`https://cpa.in.ecarx.eu.org/v1`）及经核实 `docker-inference-gateway.py` 非 SSH 18318 桥接规则均以 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md) 为准。
+
 > 适用范围：Windows 11 + WSL2 + Docker Engine/BuildKit + Clash Party/Mihomo 的本地 AI / Vibe Coding 工程。
 >
 > 本文面向两类读者：

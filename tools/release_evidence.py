@@ -210,6 +210,61 @@ def _verify_local_git_tag_consistency(
     return "PASS", []
 
 
+def detect_local_annotated_tag(
+    project_root: Path,
+    release_tag: str,
+) -> Optional[Dict[str, str]]:
+    """Detect an existing local Git annotated tag and return its exact quad identity, or None."""
+    if not (Path(project_root) / ".git").exists():
+        return None
+    try:
+        res_obj = subprocess.run(
+            ["git", "-C", str(project_root), "rev-parse", "--verify", "--quiet", f"refs/tags/{release_tag}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if res_obj.returncode != 0:
+            return None
+        tag_obj = (res_obj.stdout or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", tag_obj) or tag_obj == "0" * 40:
+            return None
+
+        res_type = subprocess.run(
+            ["git", "-C", str(project_root), "cat-file", "-t", f"refs/tags/{release_tag}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if res_type.returncode != 0 or (res_type.stdout or "").strip() != "tag":
+            return None
+
+        res_peeled = subprocess.run(
+            ["git", "-C", str(project_root), "rev-parse", "--verify", "--quiet", f"refs/tags/{release_tag}^{{commit}}"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=5,
+        )
+        if res_peeled.returncode != 0:
+            return None
+        peeled = (res_peeled.stdout or "").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", peeled) or peeled == "0" * 40 or peeled == tag_obj:
+            return None
+        return {
+            "tag": release_tag,
+            "tag_object_sha": tag_obj,
+            "peeled_commit": peeled,
+        }
+    except Exception:
+        return None
+
+
 def _personal_release_errors(data):
     """Fast-forward Standards release. No synthetic PR or alternate CI identity."""
     if data.get("pr_status") != "NO_PR":
@@ -2465,6 +2520,25 @@ def verify_candidate_pr_section(
                         errors.append(
                             "CANDIDATE_PR_UNMERGED_SUMMARY_HAS_MERGED_TEXT: Section 9 summary claims MERGED for unmerged candidate PR"
                         )
+
+    # Fail closed if an official annotated tag v<version_str> already exists locally
+    # for the repository's current VERSION (or in NO_PR mode), yet the document falsely
+    # claims it has not been created. Historical replay tests passing an older version_str
+    # against a newer repository VERSION are unaffected.
+    if project_root is not None and version_str:
+        ver_file = Path(project_root) / "VERSION"
+        repo_ver = ver_file.read_text(encoding="utf-8-sig").strip().lstrip("v") if ver_file.is_file() else ""
+        if rec_pr_status == "NO_PR" or (repo_ver and repo_ver == version_str):
+            existing_tag = detect_local_annotated_tag(project_root, f"v{version_str}")
+            if existing_tag is not None and re.search(
+                rf"尚未创建正式\s*`?v{re.escape(version_str)}`?\s*Tag",
+                scope_text,
+            ):
+                errors.append(
+                    f"CANDIDATE_PR_TAG_ALREADY_EXISTS_MISDESCRIBED: Annotated tag v{version_str} "
+                    f"(object={existing_tag['tag_object_sha'][:12]}, peeled={existing_tag['peeled_commit'][:12]}) "
+                    f"already exists; document must not claim it has not been created"
+                )
 
     # Verify candidate_commit is a real Git commit (F13 Rule 2)
     if project_root is not None and rec_cand_commit and (project_root / ".git").exists():

@@ -41,7 +41,7 @@ LAST_UPDATED=2026-09-25
    - Hub Docker Ingress **MUST NOT** 监听物理 LAN 接口（如 `192.168.10.x`）。
    - Client ACL 校验：仅允许来自 Docker bridge 子网（`172.16.0.0/12`）与 loopback 的连接，阻断任何外来流量。
 3. **宿主资源直通保障**：
-   Hub 必须保持 host 网络模式运行，以确保持续直接访问 Windows Host Action Bridge (18777)、Local CPA (18117)、Cloud CPA (18317)、Ollama (11434) 及基础设施存储，不得降级为普通 bridge 模式。
+   Hub 必须保持 host 网络模式运行，以确保持续直接访问 Windows Host Action Bridge (18777)、Local CPA (18117)、Cloud CPA (私有直连 HTTPS)、Ollama (11434) 及基础设施存储，不得降级为普通 bridge 模式。
 4. **容器访问宿主服务规范**：
    普通 bridge 容器通过 `host.docker.internal:<PORT>` 访问宿主/网桥暴露的服务（需配置 `extra_hosts: host.docker.internal:host-gateway`）。
-   Owner 工程若需向外部 bridge 容器暴露宿主 Loopback 资源（如 Cloud CPA 18317），**MUST** 通过 Docker Gateway 专用中继（如 18318）并于 `engineering-manifest.yaml` 显式声明 `docker_consumer: http://host.docker.internal:18318`。
+   Owner 工程若需向外部 bridge 容器暴露宿主 Loopback 资源（不含 Cloud CPA 历史隧道），**MUST** 通过 Docker Gateway 专用中继（如 18318）并于 `engineering-manifest.yaml` 显式声明 `docker_consumer: http://host.docker.internal:18318`。

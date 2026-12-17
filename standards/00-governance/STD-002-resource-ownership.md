@@ -3,11 +3,12 @@
 ```text
 STANDARD_ID=STD-002
 VERSION=2.0.0
-TARGET_STANDARDS_RELEASE=v3.2.0 (CANDIDATE, pending DECISION-STD Owner approval; official locked release remains v3.1.0)
+TARGET_STANDARDS_RELEASE=v3.2.0
+RELEASE_STATUS=RELEASED
 STATUS=ACTIVE
 SCOPE=开发机所有共享 AI 基础设施、推理代理、独立 Vault 凭据属主、个人知识服务与数据存储资源
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-16
+LAST_UPDATED=2026-12-17
 SCHEMA_REF=schemas/resource.schema.json, schemas/shared-infra-ownership-transition.schema.json
 MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md
 ```
@@ -38,9 +39,9 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
 
 ---
 
-## 2. 单版本双态所有权契约 (`v3.2.0` Candidate: `TRANSITION` 与 `EFFECTIVE`)
+## 2. 单版本双态所有权契约 （`v3.2.0`，`TRANSITION` 与 `EFFECTIVE`）
 
-为避免在共享 AI 基础设施所有权迁移期间产生多次破坏性规范发版，本规范在单一候选契约版本（`STD-002 v2.0.0` / 目标 Standards `v3.2.0`）内显式定义两种受控所有权状态，所有状态快照与迁移评估 **MUST** 通过 [`schemas/shared-infra-ownership-transition.schema.json`](../../schemas/shared-infra-ownership-transition.schema.json) 机器校验：
+为避免在共享 AI 基础设施所有权迁移期间产生多次破坏性规范发版，本规范在单一契约版本（`STD-002 v2.0.0` / Standards `v3.2.0`）内显式定义两种受控所有权状态，所有状态快照与迁移评估 **MUST** 通过 [`schemas/shared-infra-ownership-transition.schema.json`](../../schemas/shared-infra-ownership-transition.schema.json) 机器校验：
 
 ### 2.1 `TRANSITION`（迁移过渡态 / Migration Window）
 
@@ -69,6 +70,12 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
   - `personal_knowledge_assets`：个人原始资料、RAGFlow 卷、控制中心数据库、待审/正式知识资产、Golden 与 Formal Graph 记录。
   - `external_ai_policy`：AI-KB 专属外部 AI 使用与隐私外发策略（Hub 只读遵守，严禁越权改写）。
 
+Thin Reference 按本工程锁定的 STD-002 和已核验的交接状态判断属主。共享设施进入过渡期后 AI-KB 停写，交接生效后由 AI-HUB 独占运维。禁止根据旧模板、物理目录、`AIKB_VAULT_*` 或 `aikb-vault://` 恢复旧写权限。
+
+AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 Vault 服务源码与运维。Vault 维持独立进程和凭据边界。AI-KB 保留资料外发授权、知识数据面及单次运行的业务迭代保护。
+
+旧版 STD-024、STD-025、STD-028 中指定 AI-KB 执行共享运维的条款仅用于解释历史记录。`model-ops-autopilot.schema.json` 和 `owner-action-execution.schema.json` 根 Schema 保留 `owner="AI-KB"` 以兼容读取历史报文与个人知识域资源，但不得用于授权 AI-KB 执行共享 AI 基础设施运维；共享设施执行授权统一通过 `#/definitions/shared_infra_owner_authorization`（要求 `owner="AI-HUB"` 且拒绝 `cloud-cpa-tunnel`）校验。映射冲突时停止派发，禁止伪填旧属主通过校验。旧资源清单、探测脚本和模板中的隧道示例不得用于当前配置或探测。
+
 ### 2.3 关键资源 Ground Truth 所有权对比矩阵
 
 | 资源标识 (`resource_id`) | 资源类别 | `TRANSITION` 归属与权限 | `EFFECTIVE` 唯一属主 (`owner_repo`) | 规范入口 / 运行约束 |
@@ -87,6 +94,10 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
 ---
 
 ## 3. `TRANSITION -> EFFECTIVE` 可度量、可机检切换门禁
+
+发布标签不触发状态切换。根 Schema 用于兼容读取历史快照。正式切换验收 **MUST** 调用同文件的 `#/$defs/effective_gate`（校验完整快照、`DECISION-M3-CPA`/`DECISION-M3-OLLAMA`/`DECISION-M4-VAULT` 子项批准及 `component_smoke_evidence` 的 `cpa`/`ollama`/`vault` 独立冒烟证据），并独立核验六项门禁的原始证据。单凭根 Schema 结构验证、总项批准或条件批准均不得判定交接生效。
+
+> **历史审批枚举可追溯映射规则**：主线自锁文件 `standards.lock.json` 中记录的 `DECISION-STD=APPROVED_CONDITIONAL`（`PERSONAL_LOCAL` 过渡契约条件批准）在 `TRANSITION` 快照中按原值映射为 `APPROVED_CONDITIONAL`，**MUST NOT** 静默转换为 `OWNER_APPROVED`；`EFFECTIVE` 与 `#/$defs/effective_gate` 仅接受显式 `OWNER_APPROVED`，任何 `APPROVED_CONDITIONAL`、`IN_REVIEW` 或 `PENDING` 均直接阻断切换。`v3.2.0` 标签注记不替代 `docs/DECISION-RECORD.md#D13` 文档审批或运行切换批准。
 
 从 `TRANSITION` 正式切换至 `EFFECTIVE` **MUST NOT** 依靠口头声明或静态手写 JSON，**MUST** 全部满足以下六项可机检门禁（任一失败或缺失一律阻断切换）：
 
@@ -109,6 +120,8 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
 ---
 
 ## 4. Cloud CPA 官方入口更正与历史 SSH 隧道永久废弃
+
+仅将经进程、启动参数和转发目标核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`。经核实的 `docker-inference-gateway.py` 非 SSH Docker 桥接可使用 `18318`，不得将其设为 Cloud CPA 官方入口。仅凭端口或文件名不能判定合规，来源不明时不得放行切换。
 
 > **历史错误更正说明**：`STD-002 v1.0.0` 曾将 `cpa-cloud` 登记为 `ai-kb-infra` 下的 `scripts/cpa/cloud-cpa-tunnel.cmd`（经本机 `18317` / Docker 中继 `18318` SSH 隧道转发至旧公网域名）。该登记现正式认定为历史过时错误，自本修订起彻底更正。
 
@@ -145,5 +158,5 @@ MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.
 
 - **机器校验 Schema**：[`schemas/shared-infra-ownership-transition.schema.json`](../../schemas/shared-infra-ownership-transition.schema.json)
 - **基础资源实体 Schema**：[`schemas/resource.schema.json`](../../schemas/resource.schema.json)
-- **迁移实施指南（`v3.2.0` 候选）**：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](../../docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
+- **迁移实施指南（`v3.2.0`）**：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](../../docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
 - **历史隧道废弃通告**：[`deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md`](../../deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)

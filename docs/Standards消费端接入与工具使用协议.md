@@ -1,17 +1,17 @@
 ---
 document_id: "DOC-STANDARDS-CONSUMER-INTEGRATION-PROTOCOL"
-document_version: "3.0.0"
+document_version: "3.2.0"
 project_id: "ai-engineering-standards"
 document_type: "TECHNICAL_DESIGN"
 status: "IN_REVIEW"
 approval_status: "IN_REVIEW"
 approval_scope: "OWNER_MANDATORY"
 approval_evidence_ref: null
-source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-applies_to_release: "v3.0.0"
-last_updated: "2026-11-16"
+source_commit: "bbfe920ab110735dad571452e70322df1eb730ab"
+applies_to_release: "v3.2.0"
+last_updated: "2026-12-17"
 supersedes: null
-change_summary: "补充历史 Lock 首次建锁、工具发现来源、消费端身份和历史快照验证协议。"
+change_summary: "补充共享设施 Thin Reference 属主与兼容名称边界。"
 history_reference: "docs/API-CONTRACT.md"
 primary_entrypoint: false
 content_sha256: null
@@ -28,6 +28,8 @@ content_sha256: null
 3. 消费工程 **MUST** 保留自己的产品基线、架构、接口、测试、发布和交接资料；Standards 模板只提供结构与契约，不替代工程 Owner 的业务决策。
 4. 官方 `main` 用于发现最新正式 Release。官方正式版本的唯一权威来源是 Canonical 规范仓库上的 **Git Annotated Tag**（`refs/tags/vX.Y.Z`），严禁依赖 GitHub Web UI 的 `/releases/latest` REST API（该 API 仅反映 Web Release 对象，可能滞后或脱节）。工程实际执行 **MUST** 锁定正式 Tag 的精确四元组（`repository`、`version`、`tag`、`tag_object_sha`、`peeled_commit`）。`standards_sync discover` 是只读探测操作，严禁在未经过 `prepare-upgrade`、`validate-upgrade` 与 Owner 批准前自动修改消费工程的锁定版本。
 5. 候选分支、Draft PR、未发布的 main Commit 不得作为“最新正式版本”晋升。
+
+6. **Thin Reference** 只引用工程实际锁定的 STD-002、资源标识及可核验的交接状态。适用共享设施双态契约时，AI-KB 停写，AI-HUB 按阶段接管。保留目录、`AIKB_VAULT_*` 和 `aikb-vault://` 不授予写权限。发现旧脚本、动作字段或模板与属主冲突时停止派发并报告，不得恢复 Cloud CPA SSH 隧道。发布标签不证明运行交接已完成。
 
 ## 2. 共享工具引用方式
 

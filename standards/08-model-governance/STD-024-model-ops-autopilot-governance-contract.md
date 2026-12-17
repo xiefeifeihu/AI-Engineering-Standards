@@ -20,6 +20,8 @@ RELATED_STANDARDS=STD-008, STD-009, STD-010, STD-018, STD-019, STD-020, STD-021,
 
 ---
 
+> **共享设施适用范围**　按 [STD-002 §2](../00-governance/STD-002-resource-ownership.md) 进入迁移后，以下 AI-KB 管理共享资源、旧 owner 字段及隧道相关示例仅用于历史解析。不得据此向 AI-KB 派发共享运维动作。Hub 控制平面与独立执行、凭据边界仍须分离。
+
 ## 1. 架构目标与双边界所有权原则 (Architectural Goal & Hard Ownership Boundaries)
 
 AI-Engineering-Hub 的演进目标是从单纯的“模型路由网关（Model Router）”迈向“模型运行时控制平面与模型运维自治引擎（Model Runtime Control Plane + Model Ops Autopilot）”，包含四大核心能力：
@@ -109,7 +111,7 @@ R1 阶段 **MUST** 仅实现 Autopilot 的基础架构（Foundation Only）。
 ### 3.1 发现源与权威端点 (Discovery Sources)
 Hub **MUST** 通过机器级权威端点配置或 Endpoint Registry 异步发现以下三类资源：
 1. **Local CPA**（宿主端口 18117，端点 `/v1/models`）
-2. **Cloud CPA**（宿主端口 18317，端点 `/v1/models`）
+2. **Cloud CPA**（STD-002 私有直连 HTTPS，端点 `/v1/models`）
 3. **Ollama**（宿主端口 11434，端点 `/api/tags`）
 - **MUST NOT** 硬编码端点地址；若存在 Endpoint Registry 或 Owner 清单，以注册表为唯一事实源。
 

@@ -20,6 +20,8 @@ RELATED_STANDARDS=STD-008, STD-009, STD-010, STD-021, STD-022, STD-023, STD-024,
 
 ---
 
+> **共享设施适用范围**　按 [STD-002 §2](../00-governance/STD-002-resource-ownership.md) 进入迁移后，以下 AI-KB 管理共享资源、旧 owner 字段及隧道相关示例仅用于历史解析。不得据此向 AI-KB 派发共享运维动作。Hub 控制平面与独立执行、凭据边界仍须分离。
+
 ## 1. 架构目标与双边界自治原则 (Architectural Goal & Hard Ownership Boundaries)
 
 在 AI 平台架构演进中，Model Ops 运维自治进入 R5 阶段（Model Supply Autopilot & Champion Management）。

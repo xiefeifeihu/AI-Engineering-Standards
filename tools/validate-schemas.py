@@ -597,9 +597,17 @@ def test_samples():
     }
     jsonschema.validate(instance=sample_autopilot_action, schema=autopilot_schema)
 
-    # 6.5.1 Safe Logical Reference Test
+    # 6.5.1 Safe Logical Reference Test & STD-002 v2.0.0 Shared Infra Owner Authorization Gate
     sample_safe_action = dict(sample_autopilot_action, parameters={"model_name": "qwen2.5:14b-instruct", "credential_ref": "LOCAL_CPA_KEY"})
     jsonschema.validate(instance=sample_safe_action, schema=autopilot_schema)
+
+    sample_hub_action = dict(sample_autopilot_action, owner="AI-HUB")
+    jsonschema.validate(instance=sample_hub_action, schema=autopilot_schema)
+    autopilot_validator = jsonschema.validators.validator_for(autopilot_schema)(autopilot_schema)
+    autopilot_auth_gate = autopilot_validator.evolve(schema={"$ref": "#/definitions/shared_infra_owner_authorization"})
+    autopilot_auth_gate.validate(sample_hub_action)
+    if autopilot_auth_gate.is_valid(sample_autopilot_action):
+        raise AssertionError("Failed negative test: legacy owner='AI-KB' was authorized for shared infra action in STD-024!")
 
     # 6.6 Negative tests: forbidden secrets/content (root, parameters, nested depth >= 2, arrays)
     bad_autopilot_samples = [
@@ -664,6 +672,13 @@ def test_samples():
         "updated_at": "2026-10-07T09:30:30Z"
     }
     jsonschema.validate(instance=sample_owner_action_record, schema=exec_schema)
+    sample_hub_owner_action_record = dict(sample_owner_action_record, owner="AI-HUB", executor_id="hub-owner-executor")
+    jsonschema.validate(instance=sample_hub_owner_action_record, schema=exec_schema)
+    exec_validator = jsonschema.validators.validator_for(exec_schema)(exec_schema)
+    exec_auth_gate = exec_validator.evolve(schema={"$ref": "#/definitions/shared_infra_owner_authorization"})
+    exec_auth_gate.validate(sample_hub_owner_action_record)
+    if exec_auth_gate.is_valid(sample_owner_action_record):
+        raise AssertionError("Failed negative test: legacy owner='AI-KB' was authorized for shared infra execution in STD-025!")
 
     sample_transition = {
         "record_type": "OWNER_ACTION_TRANSITION",
@@ -1509,7 +1524,7 @@ def test_samples():
     }
     jsonschema.validate(instance=rel_ev_sample, schema=rel_ev_schema)
 
-    # 27. Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0 Candidate)
+    # 27. Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0)
     with open(SCHEMAS_DIR / "shared-infra-ownership-transition.schema.json", "r", encoding="utf-8") as f:
         ownership_schema = json.load(f)
 
@@ -1650,6 +1665,9 @@ def test_samples():
             "DECISION-STD": "OWNER_APPROVED",
             "DECISION-M2": "OWNER_APPROVED",
             "DECISION-M3": "OWNER_APPROVED",
+            "DECISION-M3-CPA": "OWNER_APPROVED",
+            "DECISION-M3-OLLAMA": "OWNER_APPROVED",
+            "DECISION-M4-VAULT": "OWNER_APPROVED",
             "DECISION-M4": "OWNER_APPROVED",
             "DECISION-M5": "OWNER_APPROVED"
         },
@@ -1665,9 +1683,23 @@ def test_samples():
         "legacy_aikb_ops_writers_stopped": True,
         "vault_standalone_handover_verified": True,
         "no_hub_plaintext_credential_mount_verified": True,
-        "cloud_cpa_direct_https_verified": True
+        "cloud_cpa_direct_https_verified": True,
+        "component_smoke_evidence": {
+            "cpa": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-cpa.log"},
+            "ollama": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-ollama.log"},
+            "vault": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-vault.log"}
+        }
     }
     jsonschema.validate(instance=sample_ownership_effective, schema=ownership_schema)
+    validator = jsonschema.validators.validator_for(ownership_schema)(ownership_schema)
+    effective_gate = validator.evolve(schema={"$ref": "#/$defs/effective_gate"})
+    effective_gate.validate(sample_ownership_effective)
+
+    sample_conditional_transition = json.loads(json.dumps(sample_ownership_transition))
+    sample_conditional_transition["transition_criteria"]["owner_approvals"]["DECISION-STD"] = "APPROVED_CONDITIONAL"
+    jsonschema.validate(instance=sample_conditional_transition, schema=ownership_schema)
+    if effective_gate.is_valid(sample_conditional_transition):
+        raise AssertionError("Failed negative test: TRANSITION with APPROVED_CONDITIONAL passed effective_gate!")
 
     bad_tunnel_sample = json.loads(json.dumps(sample_ownership_transition))
     bad_tunnel_sample["cloud_cpa_policy"]["active_tunnel_ports"] = [18317]

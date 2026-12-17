@@ -20,6 +20,8 @@ RELATED_STANDARDS=STD-004, STD-007, STD-008, STD-012, STD-013, STD-014, STD-019,
 
 ---
 
+> **共享设施适用范围**　按 [STD-002 §2](../00-governance/STD-002-resource-ownership.md) 进入迁移后，以下 AI-KB 管理共享资源、旧 owner 字段及隧道相关示例仅用于历史解析。不得据此向 AI-KB 派发共享运维动作。Hub 控制平面与独立执行、凭据边界仍须分离。
+
 ## 1. 架构目标与双平面所有权原则 (Architectural Principles & Hard Boundary)
 
 在 AI 平台架构演进中，Model Ops 运维自治进入 R2 阶段（执行平面）。系统必须严格遵守“控制平面与资源拥有者执行平面双边界物理隔离”原则：

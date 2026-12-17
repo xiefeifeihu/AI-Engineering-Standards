@@ -1,6 +1,6 @@
 ---
 document_id: "DOC-STANDARDS-DECISION-RECORD"
-document_version: "3.0.0"
+document_version: "3.2.0"
 project_id: "ai-engineering-standards"
 document_type: "DECISION_RECORD"
 status: "IN_REVIEW"
@@ -8,14 +8,16 @@ approval_status: "IN_REVIEW"
 approval_scope: "OWNER_MANDATORY"
 approval_evidence_ref: null
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-applies_to_release: "v3.0.0"
-last_updated: "2026-11-05"
+applies_to_release: "v3.2.0"
+last_updated: "2026-12-17"
 supersedes: null
-change_summary: "Authoritative Architecture Decision Records (ADRs) for AI-Engineering-Standards including Owner-approved decisions D1 through D5."
+change_summary: "区分共享设施契约签发、文档审批与运行交接。"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: true
 content_sha256: null
 ---
+
+> **Std-030 发布后核对**　`v3.2.0` 已签发，主线自锁文件 `standards.lock.json` 记录 `DECISION-STD=APPROVED_CONDITIONAL`。D13 文档仍在审核，条件批准不能替代切换所需的 `OWNER_APPROVED`。基线与交接中的旧候选描述须待完整发布凭证补齐后重新生成。
 
 
 # 架构与治理决策记录 (Architecture Decision Record - ADR)
@@ -37,10 +39,10 @@ content_sha256: null
 | **`D10`** | 基线生成器 Scope 彻底解耦 (F10) | 彻底解耦 Standards 发布证据核验与消费端工程基线核验。默认 `--scope consumer` 仅校验消费端自身事实，Standards CI 显式调用 `--scope standards-release`。 | `IN_REVIEW` | `v3.0.0` |
 | **`D11`** | 历史基线 Lock 回滚契约与原子性 (F11) | 历史 bootstrap lock 允许 `approval_evidence_ref: null`；CLI `rollback` 强制要求 `--rollback-authorization-ref`，核心 API `rollback_lock` 彻底移除 `require_authorization=False` 旁路并强绑定 `candidate_commit` 内容摘要；历史 Tag 远端与 `VERSION` 一致性核验；缺失 CI 严格默认标记 `NOT_VERIFIABLE`；两文件原子更新与失败回滚。 | `IN_REVIEW` | `v3.0.0` |
 | **`D12`** | 单 Owner 双 Commit PR Merge 审批契约 (F12) | 采用方案 C，通过 `commit_bindings` 显式解耦消费端候选 Commit 与 Standards Peeled Commit；晋升与回滚作用域严格基于 `consumer.candidate_commit` (`prefer_git=True`) 重算比对内容摘要并核验 `consumer.repository == project.repository`，严禁工作区静默旁路与单 Commit 旁路绕过；彻底废除未实现的 `SIGNED_OWNER_EVENT` 伪枚举。 | `IN_REVIEW` | `v3.0.0` |
-| **`D13`** (`DECISION-STD`) | 共享 AI 基础设施所有权迁移单版本双态契约 (`STD-002 v2.0.0`) | 在单一 `v3.2.0` 候选契约中定义 `TRANSITION`（Hub 分阶段接管与统一配额治理、AI-KB 停写并保留 `AIKB_VAULT_*`/`aikb-vault://` 只读兼容）与 `EFFECTIVE`（Hub 唯一持有 `cpa-local`/`cpa-cloud`/`ollama`/`shared-vault-owner` `127.0.0.1:8443`/配额治理，AI-KB 独占个人知识服务与 `external_ai_policy`）两态；更正 Cloud CPA 官方入口为 `https://cpa.in.ecarx.eu.org/v1` 并永久废弃 `cloud-cpa-tunnel.cmd` 与 `18317`/`18318` SSH 隧道；固化 `T01`–`T10` 切换门禁与六项迁移红线。 | `IN_REVIEW` | `v3.2.0` |
+| <a id="D13"></a>**`D13`** (`DECISION-STD`) | 共享 AI 基础设施所有权迁移单版本双态契约 (`STD-002 v2.0.0`) | 在单一 `v3.2.0` 契约中定义 `TRANSITION`（Hub 分阶段接管与统一配额治理、AI-KB 停写并保留 `AIKB_VAULT_*`/`aikb-vault://` 只读兼容）与 `EFFECTIVE`（Hub 唯一持有 `cpa-local`/`cpa-cloud`/`ollama`/`shared-vault-owner` `127.0.0.1:8443`/配额治理，AI-KB 独占个人知识服务与 `external_ai_policy`）两态；更正 Cloud CPA 官方入口为 `https://cpa.in.ecarx.eu.org/v1` 并永久废弃 `cloud-cpa-tunnel.cmd` 与 `18317`/`18318` SSH 隧道；固化 `T01`–`T10` 切换门禁与六项迁移红线。 | `IN_REVIEW` | `v3.2.0` |
 
 ## 3. 迁移与演进关联文档
 
-- `v3.2.0` 共享 AI 基础设施所有权迁移指南（候选）参见：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](./migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
+- `v3.2.0` 共享 AI 基础设施所有权迁移指南参见：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](./migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
 - `v3.0.0` 跨工程迁移指南参见：[`docs/migration/MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-v3.0.0.md`](./migration/MIGRATION-GUIDE-BASELINE-SYNC-GOVERNANCE-v3.0.0.md)
 - `v2.11.0` AI 自主测试治理迁移指南参见：[`docs/migration/MIGRATION-GUIDE-AI-DRIVEN-TEST-GOVERNANCE-v2.11.0.md`](./migration/MIGRATION-GUIDE-AI-DRIVEN-TEST-GOVERNANCE-v2.11.0.md)

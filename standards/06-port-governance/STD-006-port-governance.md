@@ -42,7 +42,7 @@ LAST_UPDATED=2026-09-24
 | :--- | :--- | :--- | :--- |
 | **18000 - 18099** | 应用入口 / Web 控制台 / Docker Ingress | `18000` (Hub Docker Ingress), `18080` (RAGFlow Web), `18090` (AI-KB Control) | 仅供业务系统 Web UI 与 Docker 专属网关暴露 |
 | **18100 - 18199** | 本地 AI 推理网关 / 代理 | `18117` (Local CPA 网关) | 境内高速低时延推理代理 |
-| **18300 - 18399** | 云端按需隧道 / 出站代理 | `18317` (Cloud CPA 隧道, 候选: 18318-18320) | 按需加密隧道专用 |
+| **18300 - 18399** | 出站代理与 Docker 桥接 | `18318` 可供已核验的非 SSH Docker 网关使用 | 禁止恢复 Cloud CPA SSH 隧道 |
 | **18700 - 18799** | 宿主桥接 / Agent 扩展 | `18777` (Host Action Bridge) | 宿主与容器隔离桥接通信 |
 | **18800 - 18999** | 监控 / 诊断 / 测试入口 | 验收与测试用临时端口 | 测试完成后必须释放 |
 | **19000 - 19999** | 未来扩展示例保留 | 保留备用 | 需由架构评审后分配 |
@@ -58,5 +58,5 @@ LAST_UPDATED=2026-09-24
 - **Port 8799**: `VTIP-AI-SIDECAR`（已稳定接入的业务 Sidecar 端口）
 - **Port 18080 / 18090**: `RAGFlow` / `AI-KB Control`
 - **Port 18117**: `Local CPA`
-- **Port 18317**: `Cloud CPA`
+- **Port 18317**: Cloud CPA 历史隧道已废弃，见 STD-002 §4
 - **Port 18777**: `Windows Host Action Bridge`

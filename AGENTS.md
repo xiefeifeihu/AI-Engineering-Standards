@@ -6,6 +6,8 @@
 
 ---
 
+Thin Reference 按本工程锁定的 STD-002 和已核验的交接状态判断属主。共享设施进入过渡期后 AI-KB 停写，交接生效后由 AI-HUB 独占运维。禁止根据旧模板、物理目录、`AIKB_VAULT_*` 或 `aikb-vault://` 恢复旧写权限。
+
 ## 1. 强制遵守的十五项工程治理铁律 (Rules A–O, `STD-034`)
 
 - **A. 开始工作先核验 Git 和 Standards**：每次开始任务前，必须首先核验当前 Git 分支、HEAD Commit、工作区修改状态（`git status -sb`），以及 `VERSION`、`standards.lock.json` 与 `HEAD Commit`。

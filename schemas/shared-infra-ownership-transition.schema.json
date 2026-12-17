@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://standards.local/shared-infra-ownership-transition.schema.json",
-  "title": "Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0 Candidate)",
+  "title": "Shared AI Infrastructure Ownership & Transition Contract Schema (STD-002 v2.0.0 / v3.2.0)",
   "description": "Machine-verifiable contract schema governing the TRANSITION and EFFECTIVE ownership states between ai-engineering-hub (shared AI infrastructure) and ai-kb-infra (personal knowledge services), Cloud CPA official HTTPS endpoint enforcement, standalone Vault isolation, transition gates, and the six migration red lines.",
   "type": "object",
   "additionalProperties": false,
@@ -27,7 +27,7 @@
     "target_standards_version": {
       "type": "string",
       "pattern": "^3\\.(?:[2-9]|[1-9][0-9]+)\\.[0-9]+$",
-      "description": "Target Standards SemVer release version (3.2.0 candidate or later minor/patch)"
+      "description": "Target Standards SemVer release version (3.2.0 or later minor/patch)"
     },
     "ownership_state": {
       "type": "string",
@@ -196,7 +196,47 @@
           "items": {
             "type": "integer"
           },
-          "description": "Must remain empty; restoring 18317/18318 SSH tunnels is strictly forbidden"
+          "description": "Legacy Cloud CPA SSH tunnels only, excluding verified non-SSH Docker bridges. Must remain empty; restoring 18317/18318 SSH tunnels is strictly forbidden"
+        },
+        "verified_non_ssh_docker_bridges": {
+          "type": "array",
+          "description": "Optional record of non-SSH Docker inference bridges (e.g. docker-inference-gateway.py on 18318) verified by process, command line, and actual forwarding target. Neither port number nor script name alone is sufficient.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "port",
+              "script_name",
+              "process_verified",
+              "cmdline_verified",
+              "traffic_target_verified",
+              "is_ssh_tunnel",
+              "used_as_cloud_cpa_official_endpoint"
+            ],
+            "properties": {
+              "port": {
+                "const": 18318
+              },
+              "script_name": {
+                "const": "docker-inference-gateway.py"
+              },
+              "process_verified": {
+                "const": true
+              },
+              "cmdline_verified": {
+                "const": true
+              },
+              "traffic_target_verified": {
+                "const": true
+              },
+              "is_ssh_tunnel": {
+                "const": false
+              },
+              "used_as_cloud_cpa_official_endpoint": {
+                "const": false
+              }
+            }
+          }
         }
       }
     },
@@ -429,16 +469,84 @@
         },
         "cloud_cpa_direct_https_verified": {
           "type": "boolean"
+        },
+        "component_smoke_evidence": {
+          "type": "object",
+          "description": "Independent smoke verification evidence per migrated component (CPA, Ollama, standalone Vault). Required for formal EFFECTIVE cutover via #/$defs/effective_gate; optional in root schema for historical snapshot readability.",
+          "additionalProperties": false,
+          "required": ["cpa", "ollama", "vault"],
+          "properties": {
+            "cpa": { "$ref": "#/$defs/component_smoke_record" },
+            "ollama": { "$ref": "#/$defs/component_smoke_record" },
+            "vault": { "$ref": "#/$defs/component_smoke_record" }
+          }
         }
       }
     }
   },
   "$defs": {
+    "effective_gate": {
+      "description": "Strict formal cutover gate validating full snapshot, all component Owner approvals (DECISION-M3-CPA, DECISION-M3-OLLAMA, DECISION-M4-VAULT), and independent component smoke evidence (cpa, ollama, vault). Verify original evidence separately; root schema validation alone does not certify cutover.",
+      "allOf": [
+        { "$ref": "#" },
+        {
+          "properties": {
+            "ownership_state": { "const": "EFFECTIVE" },
+            "transition_criteria": {
+              "required": ["component_smoke_evidence"],
+              "properties": {
+                "owner_approvals": {
+                  "required": ["DECISION-M3-CPA", "DECISION-M3-OLLAMA", "DECISION-M4-VAULT"],
+                  "properties": {
+                    "DECISION-M3-CPA": { "const": "OWNER_APPROVED" },
+                    "DECISION-M3-OLLAMA": { "const": "OWNER_APPROVED" },
+                    "DECISION-M4-VAULT": { "const": "OWNER_APPROVED" }
+                  }
+                },
+                "component_smoke_evidence": {
+                  "properties": {
+                    "cpa": { "$ref": "#/$defs/component_smoke_pass" },
+                    "ollama": { "$ref": "#/$defs/component_smoke_pass" },
+                    "vault": { "$ref": "#/$defs/component_smoke_pass" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    },
+    "component_smoke_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "evidence_ref"],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["NOT_RUN", "IN_PROGRESS", "PASS", "FAIL", "BLOCK"]
+        },
+        "evidence_ref": {
+          "type": ["string", "null"]
+        }
+      }
+    },
+    "component_smoke_pass": {
+      "type": "object",
+      "properties": {
+        "status": { "const": "PASS" },
+        "evidence_ref": {
+          "type": "string",
+          "minLength": 3
+        }
+      }
+    },
     "decision_approval_status": {
       "type": "string",
+      "description": "Decision approval status. APPROVED_CONDITIONAL is permitted for traceable TRANSITION recording (e.g. standards.lock.json) but is strictly rejected by EFFECTIVE and #/$defs/effective_gate.",
       "enum": [
         "PENDING",
         "IN_REVIEW",
+        "APPROVED_CONDITIONAL",
         "OWNER_APPROVED",
         "REJECTED",
         "BLOCKED"

@@ -161,7 +161,7 @@ flowchart LR
 ### 4.3 Dimension 3 — Dependency Check (核心依赖感知核验)
 - **校验对象**：
   - `Local CPA`：`18117`
-  - `Cloud CPA`：`18317`
+  - `Cloud CPA`：按 STD-002 验证私有直连 HTTPS
   - `AI-KB`：`18090`
   - `RAGFlow`：`18080`
   - `Ollama`：`11434`

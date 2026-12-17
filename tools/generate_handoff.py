@@ -25,6 +25,7 @@ from tools.validate_approval_contract import compute_canonical_document_sha256
 from tools.release_evidence import (
     _query_pr_via_api,
     _query_pr_via_gh,
+    detect_local_annotated_tag,
     load_release_evidence,
     resolve_and_verify_candidate_pr_merge_event,
     resolve_release_evidence_path,
@@ -881,7 +882,32 @@ def build_handoff_payload(
                 f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
-        effective_pr_status = "NO_PR" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "DRAFT"
+        if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR":
+            effective_pr_status = "NO_PR"
+        elif (
+            proj_obj.get("release_profile") == "PERSONAL_LOCAL"
+            and eff_cand_pr_number is None
+            and candidate_pr_head is None
+            and candidate_pr_merge_event is None
+            and candidate_pr_draft is None
+        ):
+            effective_pr_status = "NO_PR"
+        else:
+            effective_pr_status = "DRAFT"
+
+    repo_file_ver = (
+        ver_file.read_text(encoding="utf-8-sig").strip().lstrip("v")
+        if ver_file.is_file()
+        else ""
+    )
+    local_ver_tag = (
+        detect_local_annotated_tag(project_root, f"v{resolved_version}")
+        if (
+            not is_current_version_released
+            and (effective_pr_status == "NO_PR" or (repo_file_ver and repo_file_ver == resolved_version))
+        )
+        else None
+    )
     eff_cand_pr_base = str(candidate_pr_base).strip() if candidate_pr_base is not None else "main"
     if eff_cand_pr_base != "main":
         errors.append(f"CANDIDATE_PR_BASE_NOT_MAIN: candidate_pr_base '{eff_cand_pr_base}' must be 'main'")
@@ -1503,9 +1529,13 @@ def build_handoff_payload(
         if not is_current_version_released:
             cand_heading_num = "4.6" if emitted_std020 else "4.5"
             latest_rel_tag = (
-                _h_act_ev["release_tag"]
-                if (_h_act_ev and _h_act_ev.get("release_flow_status") == "RELEASED" and _h_act_ev.get("release_tag"))
-                else _h_019_ev["release_tag"]
+                local_ver_tag["tag"]
+                if local_ver_tag is not None
+                else (
+                    _h_act_ev["release_tag"]
+                    if (_h_act_ev and _h_act_ev.get("release_flow_status") == "RELEASED" and _h_act_ev.get("release_tag"))
+                    else _h_019_ev["release_tag"]
+                )
             )
             cand_pr_num_disp = str(eff_cand_pr_number) if eff_cand_pr_number is not None else "NOT_ASSIGNED"
             sec45_lines = [
@@ -1526,12 +1556,20 @@ def build_handoff_payload(
                 f"- **状态快照观测时间 (`candidate_observed_at`)**：`{now_iso}`",
                 f"- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`{latest_rel_tag}`",
             ]
+            if local_ver_tag is not None:
+                sec45_lines.append(
+                    f"- **已签发正式 Tag 身份 (`RELEASED_TAG_IDENTITY`)**：`{local_ver_tag['tag']}`（Tag Object SHA: `{local_ver_tag['tag_object_sha']}`，Peeled Commit: `{local_ver_tag['peeled_commit']}`）"
+                )
             if effective_pr_status == "MERGED" and verified_merge_commit and verified_merged_by:
                 sec45_lines.extend([
                     f"- **当前候选 PR Merge Commit (`candidate_pr_merge_commit`)**：`{verified_merge_commit}`",
                     f"- **当前候选 PR 合并者 (`candidate_pr_merged_by`)**：`{verified_merged_by}`",
                 ])
                 rel_desc = f"{pr_label} 已由 `{verified_merged_by}` 合入 main（Merge Commit: `{verified_merge_commit}`），尚未创建正式 `v{resolved_version}` Tag，待 main CI 全绿后由官方工作流自动签发"
+            elif effective_pr_status == "NO_PR" and local_ver_tag is not None:
+                rel_desc = f"正式 Annotated Tag `v{resolved_version}` 已存在，当前采用 `PERSONAL_LOCAL` 无 PR 模式；因缺失完整发布流程与主线双平台 CI 凭证，发布验收保持 `NOT_VERIFIABLE`，严禁虚构 DRAFT PR 或 `CI_PASS`"
+            elif effective_pr_status == "NO_PR":
+                rel_desc = f"`PERSONAL_LOCAL` 无 PR 本地候选版本，尚未创建正式 `v{resolved_version}` Tag，远端 CI 实测通过前保持 `NOT_VERIFIABLE`"
             else:
                 rel_desc = f"待 {pr_label} 经独立审查与 Owner 批准合入 main 后由 main CI 自动签发 v{resolved_version} Tag"
             sec45_lines.append(

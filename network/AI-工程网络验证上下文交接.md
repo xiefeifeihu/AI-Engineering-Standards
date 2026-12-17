@@ -1,5 +1,7 @@
 # AI 工程网络验证上下文交接（Canonical Handoff）
 
+> **历史资料与当前有效规范界定（`STD-002 v2.0.0`）**：本交接为 2026-09-08 V0.2 历史验证记录，其中 `127.0.0.1:18317`、`scripts/cpa/cloud-cpa-tunnel.cmd` 及 `AI-KB` 持有共享隧道的内容已永久废弃，仅保留用于历史事实追溯，**不得作为当前运行配置依据**。当前有效规范以 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md) 为准。
+
 > 日期：2026-09-08  
 > 当前规范：**V0.2 PRE-RELEASE**  
 > Canonical Git：`git@github.com:xiefeifeihu/AI-Engineering-Standards.git`  

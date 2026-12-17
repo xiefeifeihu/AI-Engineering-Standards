@@ -23,9 +23,9 @@
 
 | 资源标识 (Resource ID) | 类型 | 部署端点 (Endpoint) | 本工程准入状态 (Status) | 接入通道与方式 |
 | :--- | :--- | :--- | :--- | :--- |
-| `ollama-local` | `ollama` | `127.0.0.1:11434` | `ENABLED` | 本地宿主 / 容器网关直连 (全离线安全) |
-| `cpa-local` | `cli_proxy_api` | `127.0.0.1:8317` | `ENABLED` | 本地 CPA / CLIProxyAPI 网关 (国内低时延直连) |
-| `cpa-cloud` | `cli_proxy_api` | `127.0.0.1:18317` | `OPTIONAL` | SSH 本地端口映射 (按需海外直连) |
+| `ollama-local` | `ollama` | `127.0.0.1:11434` | `ENABLED` | 本地宿主 / 容器网关直连（`ai-engineering-hub` 属主） |
+| `cpa-local` | `cli_proxy_api` | `127.0.0.1:18117` | `ENABLED` | 本地 CPA / CLIProxyAPI 网关（`ai-engineering-hub` 属主） |
+| `cpa-cloud` | `cli_proxy_api` | `https://cpa.in.ecarx.eu.org/v1` | `OPTIONAL` | 私有直连 HTTPS（`STD-002 v2.0.0` 官方入口；严禁 `18317`/`18318` SSH 隧道） |
 
 ---
 
@@ -33,7 +33,7 @@
 
 根据本工程的业务特性定义节点调度优先级：
 1. **默认主选规则**：`[例如：优先使用 cpa-local 直连，离线或高密任务使用 ollama-local]`
-2. **海外服务免代理通道**：`[例如：海外模型如 Gemini 优先经由 cpa-cloud (18317) 访问]`
+2. **海外服务通道**：`[例如：海外模型优先经由 cpa-cloud 官方直连 HTTPS (https://cpa.in.ecarx.eu.org/v1) 访问，严禁使用已废弃的 18317/18318 SSH 隧道]`
 3. **退避与降级机制**：`[例如：单节点连续失败 3 次触发熔断隔离，按策略评估降级候选]`
 
 ---

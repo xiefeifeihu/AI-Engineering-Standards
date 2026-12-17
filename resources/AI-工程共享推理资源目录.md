@@ -1,5 +1,7 @@
 # AI 工程共享推理资源目录 (Shared Inference Resource Catalog)
 
+> **历史资料与当前有效规范界定（`STD-002 v2.0.0`）**：本目录中 `cpa-cloud` 使用 `127.0.0.1:18317` SSH 隧道及由 `ai-kb-infra` 维护 `scripts/cpa/cloud-cpa-tunnel.cmd` 的条目已永久废弃，仅保留用于历史对照，**不得作为当前运行配置**。当前官方入口为 `https://cpa.in.ecarx.eu.org/v1`，共享基础设施归属 `ai-engineering-hub`，详见 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md) 与 [`CLOUD-CPA-TUNNEL-DEPRECATED.md`](../deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)。
+
 > **标准约束**：
 > 本目录登记当前开发机上经过工程验收、稳定可复用的推理资源物理端点与契约。
 > **安全红线**：严禁在此登记任何明文 API Key、OAuth Token、Management Key、Refresh Token 或密码。仅记录物理网络端点、协议类型与动态发现契约。具体可用模型列表由各项目运行时动态探测获取，严禁硬编码。

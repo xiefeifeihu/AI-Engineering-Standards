@@ -5,7 +5,7 @@ STATUS=PERMANENTLY_DEPRECATED
 FORBIDDEN_TO_RESTORE=true
 OFFICIAL_ENDPOINT=https://cpa.in.ecarx.eu.org/v1
 TRANSPORT_MODE=PRIVATE_DIRECT_HTTPS
-SUPERSEDED_BY=STD-002 v2.0.0 (v3.2.0 candidate)
+SUPERSEDED_BY=STD-002 v2.0.0 (v3.2.0)
 EFFECTIVE_DATE=2026-12-16
 ```
 
@@ -32,6 +32,8 @@ EFFECTIVE_DATE=2026-12-16
 | **恢复策略** | **严禁恢复 (`MUST NOT RESTORE`)** | 唯一受控入口 |
 
 ---
+
+仅将经进程、启动参数和转发目标核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`。经核实的 `docker-inference-gateway.py` 非 SSH Docker 桥接可使用 `18318`，不得将其设为 Cloud CPA 官方入口。仅凭端口或文件名不能判定合规，来源不明时不得放行切换。
 
 ## 3. 跨工程强制禁令
 

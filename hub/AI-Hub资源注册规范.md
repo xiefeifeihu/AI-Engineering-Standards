@@ -69,26 +69,21 @@ AI-Hub 资源中心承担底层 AI 计算资源、数据存储与依赖组件的
 ```yaml
 version: "1.0"
 resources:
-  # AI 推理服务
+  # AI 推理服务（按 STD-002 v2.0.0，共享推理基础设施归属 ai-engineering-hub；Cloud CPA 使用私有直连 HTTPS，严禁 18317/18318 SSH 隧道）
   - resource_id: "cpa-cloud"
-    name: "CPA Cloud (云端模型中继)"
+    name: "CPA Cloud (云端模型直连入口)"
     type: "ai_inference"
-    owner: "ai-kb-infra"
-    endpoint: "http://127.0.0.1:18318"
-    container_endpoint: "host.docker.internal:18318"
-    console_url: "http://127.0.0.1:18317/management.html"
-    health_check:
-      type: "file_snapshot"
-      path: "D:/AI-KB/Repo/ai-kb-infra/logs/cloud_tunnel_status.json"
-      optional: true
+    owner: "ai-engineering-hub"
+    endpoint: "https://cpa.in.ecarx.eu.org/v1"
+    transport_mode: "PRIVATE_DIRECT_HTTPS"
     capabilities: ["chat", "code", "reasoning", "multi_model"]
-    actions: ["start", "stop", "restart", "test", "status"]
+    actions: ["test", "status"]
     credential_status: "CONFIGURED"
 
   - resource_id: "local-cpa"
     name: "Local CPA (本机模型代理)"
     type: "ai_inference"
-    owner: "ai-kb-infra"
+    owner: "ai-engineering-hub"
     endpoint: "http://127.0.0.1:18117"
     container_endpoint: "cpa-local:8317"
     console_url: "http://127.0.0.1:18117/management.html"

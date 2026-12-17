@@ -1,72 +1,72 @@
 ---
 document_id: "DOC-AI-ENGINEERING-STANDARDS-CROSS-SESSION-HANDOFF-001"
-document_version: "3.1.0"
+document_version: "3.2.0"
 project_id: "ai-engineering-standards"
 document_type: "CROSS_SESSION_HANDOFF"
 status: "IN_REVIEW"
-applies_to_release: "v3.1.0"
-last_updated: "2026-12-14"
+applies_to_release: "v3.2.0"
+last_updated: "2026-12-17"
 supersedes: null
-change_summary: "自动采集生成任务 Std-029-RELEASE-CLOSEOUT 跨会话交接文档 (STD-020 v2.0.0)"
+change_summary: "自动采集生成任务 Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT 跨会话交接文档 (STD-020 v2.0.0)"
 history_reference: null
 primary_entrypoint: true
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-content_sha256: "sha256:ed1257572df29015f8b435721c37c14ff5616e6fa287ca56d6654b30443464c3"
+content_sha256: "sha256:bb761e43284d5c1fb92f9eae7bbffa26fdf7ce155bf6b86445a3a89b07b59a05"
 approval_scope: "AI_APPROVABLE"
 approval_status: "IN_REVIEW"
 ---
 
-# 跨会话工作交接 (Std-029-RELEASE-CLOSEOUT)
+# 跨会话工作交接 (Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT)
 
 ```text
-TASK_ID=Std-029-RELEASE-CLOSEOUT
-VERSION=v3.1.0
+TASK_ID=Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT
+VERSION=v3.2.0
 HANDOFF_TYPE=DURABLE
-STATUS=COMPLETED
-COMMIT_HASH=a7fbbb90507519ac089ca9a805113e583d149249
-CAPTURED_AT=2026-12-14T07:37:56Z
-CONTENT_SHA256=sha256:94a0b639a87886af0015052b2ee3d9215da972e5f7bae3adff98ba5afb98f00b
+STATUS=IN_PROGRESS
+COMMIT_HASH=bbfe920ab110735dad571452e70322df1eb730ab
+CAPTURED_AT=2026-12-17T02:12:30Z
+CONTENT_SHA256=sha256:7e086b5bce99a4f54534ca87e422203d487461eaf23780ffbf752220a77863a1
 ```
 
 > **强制重核验约束 (`STD-020` §3)**：新会话接手时必须重新核验实时工程事实（Git、Standards 锁定、CI 与 Runtime），严禁仅凭旧聊天摘要推断当前状态。
 
 ## 1. 当前 Git 状态与分支身份 (`git_state`)
-- **当前分支 (`branch`)**：`docs/std-029-release-closeout`
-- **当前快照 Commit (`snapshot_commit`)**：`a7fbbb90507519ac089ca9a805113e583d149249`
-- **本地 HEAD (`local_head`)**：`a7fbbb90507519ac089ca9a805113e583d149249`
-- **远端 main (`remote_head`)**：`a7fbbb90507519ac089ca9a805113e583d149249`
+- **当前分支 (`branch`)**：`fix/std-030-post-release-consistency-closure`
+- **当前快照 Commit (`snapshot_commit`)**：`bbfe920ab110735dad571452e70322df1eb730ab`
+- **本地 HEAD (`local_head`)**：`bbfe920ab110735dad571452e70322df1eb730ab`
+- **远端 main (`remote_head`)**：`bbfe920ab110735dad571452e70322df1eb730ab`
 - **工作区干净状态 (`worktree_clean`)**：`false`
-- **Git 状态摘要 (`status_summary`)**：`## docs/std-029-release-closeout`
+- **Git 状态摘要 (`status_summary`)**：`## fix/std-030-post-release-consistency-closure`
 
 ## 2. 当前 Standards 锁定 (`standards_lock`)
 - **规范仓库 (`repository`)**：`xiefeifeihu/AI-Engineering-Standards`
-- **锁定版本 (`version`)**：`3.1.0`
-- **锁定正式 Tag (`tag`)**：`v3.1.0`
-- **Tag Object SHA (`tag_object_sha`)**：`fae1ecb5a2d992acaedae2eccd3b175966d5966c`
-- **Peeled Commit (`peeled_commit`)**：`a7fbbb90507519ac089ca9a805113e583d149249`
+- **锁定版本 (`version`)**：`3.2.0`
+- **锁定正式 Tag (`tag`)**：`v3.2.0`
+- **Tag Object SHA (`tag_object_sha`)**：`dc4d2e088a539a057113d6f11de50cbb867c265c`
+- **Peeled Commit (`peeled_commit`)**：`837a2f00756905aceb902afb47dc36e248578bc3`
 
 ## 3. 实际测试结果汇总 (`test_results`)
-- **核验状态 (`verification_status`)**：`PASS`
+- **核验状态 (`verification_status`)**：`NOT_RUN`
 - **执行命令 (`command`)**：`python -m unittest discover -s tests -v`
-- **退出码 (`exit_code`)**：`0`
-- **通过 / 失败用例数**：`382 / 0`
-- **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
+- **退出码 (`exit_code`)**：`None`
+- **通过 / 失败用例数**：`0 / 0`
+- **证据引用 (`evidence_ref`)**：`NONE`
 
 ## 4. 远端 CI 关联 (`ci_run`)
-- **Run ID (`run_id`)**：`49231914822`
-- **Push Run ID**：`49231914822`
+- **Run ID (`run_id`)**：`None`
+- **Push Run ID**：`None`
 - **PR Run ID**：`NOT_APPLICABLE`
 - **工作流 (`workflow`)**：`.github/workflows/standards-ci.yml`
-- **关联 Commit (`commit`)**：`a7fbbb90507519ac089ca9a805113e583d149249`
-- **核验状态 (`verification_status`)**：`PASS`
+- **关联 Commit (`commit`)**：`NOT_VERIFIABLE`
+- **核验状态 (`verification_status`)**：`NOT_VERIFIABLE`
 - **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
 
 ### 4.1 六项 CI / 快照核心概念区分 (`STD-034` / `STD-035`)
 - **1. 基线源 Commit**：`9687f961b22df612c4311961e06fc1c1fd508c37`
-- **2. Git 快照观测时间**：`2026-12-14T07:37:56Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
-- **3. 最近一次已验证 CI Commit**：`a7fbbb90507519ac089ca9a805113e583d149249`（Run 49231914822 双平台全绿，382 tests PASS）
-- **4. 当前候选 Commit**：`a7fbbb90507519ac089ca9a805113e583d149249`
-- **5. 当前待验证事项**：发布记录已核验。消费端升级独立执行，未修改下游仓库。
+- **2. Git 快照观测时间**：`2026-12-17T02:12:30Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
+- **3. 最近一次已验证 CI Commit**：`NOT_VERIFIABLE`
+- **4. 当前候选 Commit**：`bbfe920ab110735dad571452e70322df1eb730ab`
+- **5. 当前待验证事项**：核验本地测试记录与发布范围，未执行远端 CI 不标记通过。
 - **6. 历史 CI 记录**：Run 42169418901, 42169424617, 42177850321, 42177858136, 42553441590, 42553446392, 42571376296, 42571381569, 42583709325, 42583717591, 42747292971, 42760791748, 42763704495, 42763710456, 42772211734, 42772217074, 42783497089, 42783504258, 42800374434, 42800383714, 42835602231, 42835611644, 42843755347, 42843964061（避免每次记录 CI 无限触发基线变更）
 
 ### 4.2 PR9 历史发布凭证 (PR9_HISTORICAL_RELEASE_EVIDENCE)
@@ -168,12 +168,28 @@ CONTENT_SHA256=sha256:94a0b639a87886af0015052b2ee3d9215da972e5f7bae3adff98ba5afb
 - **Main CI 平台作业**：Ubuntu `151457574907` / Windows `151457575458`
 - **证据引用 (`evidence_ref`)**：`.github/workflows/standards-ci.yml`
 
+### 4.6 当前发布候选状态与实时 PR 身份 (CURRENT_CANDIDATE_PR)
+- **任务编号 (`task_id`)**：`Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT`
+- **候选版本 (`candidate_version`)**：`3.2.0`
+- **当前候选 PR 编号 (`candidate_pr_number`)**：`NOT_ASSIGNED`
+- **当前候选 PR 状态 (`candidate_pr_status`)**：`NO_PR`
+- **PR 状态标记 (`PR_STATE`)**：`NO_PR`
+- **PR 草稿标记 (`PR_DRAFT`)**：`false`
+- **当前候选 PR Base (`candidate_pr_base`)**：`main`
+- **当前候选 Commit (`candidate_commit`)**：`bbfe920ab110735dad571452e70322df1eb730ab`
+- **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`
+- **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`
+- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-17T02:12:30Z`
+- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.2.0`
+- **已签发正式 Tag 身份 (`RELEASED_TAG_IDENTITY`)**：`v3.2.0`（Tag Object SHA: `dc4d2e088a539a057113d6f11de50cbb867c265c`，Peeled Commit: `837a2f00756905aceb902afb47dc36e248578bc3`）
+- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（正式 Annotated Tag `v3.2.0` 已存在，当前采用 `PERSONAL_LOCAL` 无 PR 模式；因缺失完整发布流程与主线双平台 CI 凭证，发布验收保持 `NOT_VERIFIABLE`，严禁虚构 DRAFT PR 或 `CI_PASS`）
+
 ## 5. 已完成事项 (`completed_items`)
-- [x] Std-027 完成个人模式发布，Std-028 核验本机标签，Std-029 同步自锁、清单、正式发布凭证及索引。
-- [x] 正式签发提交保持不变。消费端可选用本地校验器，无需填写 JSON 或提交 ZIP。
+- [x] 核验 main 基线 bbfe920 与 v3.2.0 Annotated Tag 四元组一致，保留原标签不重签
+- [x] 校验并应用 Std-030.patch (19 文件)，补齐基线/交接源头修复、#/$defs/effective_gate 独立冒烟与 APPROVED_CONDITIONAL 映射、owner-action 兼容授权门禁及 18317/18318 端口语义
 
 ## 6. 未完成事项 (`pending_items`)
-- 暂无
+- [ ] 等待 ChatGPT Independent Reviewer 独立复核与 Owner 对 D13、补丁版本 (建议 v3.2.1) 及 EFFECTIVE 切换门禁的最终决策
 
 ## 7. 阻断项 (`blockers`)
 - 当前无 `BLOCK` 阻断项。
@@ -207,5 +223,5 @@ CONTENT_SHA256=sha256:94a0b639a87886af0015052b2ee3d9215da972e5f7bae3adff98ba5afb
    - `python tools/validate-schemas.py`
 
 ### 10.3 立即执行事项 (`immediate_next_steps`)
-   - 按正式标签核对消费端锁，保留各仓独立升级决定
+   - 复核本地校验记录与正式签发授权
    - 严禁仅凭旧会话聊天摘要推断当前 Git、CI 或 Runtime 状态

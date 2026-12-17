@@ -29,7 +29,7 @@
 - 跨 Windows/WSL EOL 治理守卫：在 NTFS 共享仓库中，若 Windows Git 与 WSL Git dirty 状态不一致，严禁自动执行 reset/restore/checkout/clean/stash。必须先执行 git diff --ignore-space-at-eol、git ls-files --eol 进行 EOL 审计，优先依赖仓库根目录 .gitattributes 规范化。
 
 4. 推理资源与服务调用守卫：
-- 共享推理资源（ollama: 11434, cpa-local: 8317, cpa-cloud: 18317）只读消费，严禁冲突抢占端口；
+- Thin Reference 按本工程锁定的 STD-002 和已核验的交接状态判断属主。共享设施进入过渡期后 AI-KB 停写，交接生效后由 AI-HUB 独占运维。禁止根据旧模板、物理目录、`AIKB_VAULT_*` 或 `aikb-vault://` 恢复旧写权限。 Cloud CPA 仅使用 STD-002 私有直连 HTTPS。
 - 严禁未经策略检查的无条件本地 fallback；云端模型离线且备选模型无相应 capability（如视觉 Vision）时必须明确阻断（capability_unavailable）；
 - 容器消费契约守卫：修改容器配置前必须查验项目的消费声明（shared_inference_consumption）。严禁向声明为 NONE 的项目（如 vtip-platform-catalog 核心容器）随意注入 host.docker.internal 或强制绑定共享推理资源；仅对声明为 REQUIRED 或 OPTIONAL 的项目/组件（如 vtip-ai-sidecar、ai-kb）按需注入契约。
 

@@ -1,5 +1,7 @@
 # AI 工程共享推理资源规范 (Shared Inference Resource Specification)
 
+> **历史资料与当前有效规范界定（`STD-002 v2.0.0`）**：本文件为 V0.1 预发布历史资料，其中将 `cpa-cloud` 描述为 `127.0.0.1:18317` SSH 隧道或由 `AI-KB` 持有共享推理运维的内容仅保留为历史背景，**不得继续作为当前运行指导**。当前有效属主（`ai-engineering-hub` 负责共享设施、`ai-kb-infra` 负责个人知识服务）、Cloud CPA 官方直连 HTTPS（`https://cpa.in.ecarx.eu.org/v1`）及经核实 `docker-inference-gateway.py` 非 SSH 18318 桥接规则以 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md) 为准。
+
 ```text
 RESOURCE_SPEC_VERSION=V0.1
 RESOURCE_SPEC_STATUS=PRE_RELEASE

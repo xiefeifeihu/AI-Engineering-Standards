@@ -1,5 +1,7 @@
 # AI 工程共享推理资源接入交接 (Shared Inference Resource Integration Guide)
 
+> **历史资料与当前有效规范界定（`STD-002 v2.0.0`）**：本交接中提及 `127.0.0.1:18317`、`cloud-cpa-tunnel.cmd` 及由 `AI-KB` 持有共享隧道/推理运维脚本的段落为历史记录，**不得继续作为当前接入指导**。当前有效规则见 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md)（Cloud CPA 使用 `https://cpa.in.ecarx.eu.org/v1` 私有直连 HTTPS，共享设施由 `ai-engineering-hub` 接管运维）。
+
 > **适用对象**：
 > 本交接面向新进入本开发机的新工程项目（如 VTIP、Agent 自动化流水线等）以及新接入的 AI 智能体（ChatGPT / Codex / Antigravity）。
 > **目的**：指导新工程如何标准化接入宿主机已有的共享推理资源（Ollama、CPA Local、CPA Cloud），避免端口冲突、密钥泄露、架构重复造轮子与模型硬编码。

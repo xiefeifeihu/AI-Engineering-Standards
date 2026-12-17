@@ -1,4 +1,4 @@
-"""Std-030: Shared AI Infrastructure Ownership & Transition Contract Tests (STD-002 v2.0.0 / v3.2.0 Candidate)."""
+"""Std-030: Shared AI Infrastructure Ownership & Transition Contract Tests (STD-002 v2.0.0 / v3.2.0)."""
 
 from __future__ import annotations
 
@@ -156,6 +156,9 @@ def _make_effective_payload() -> dict:
             "DECISION-STD": "OWNER_APPROVED",
             "DECISION-M2": "OWNER_APPROVED",
             "DECISION-M3": "OWNER_APPROVED",
+            "DECISION-M3-CPA": "OWNER_APPROVED",
+            "DECISION-M3-OLLAMA": "OWNER_APPROVED",
+            "DECISION-M4-VAULT": "OWNER_APPROVED",
             "DECISION-M4": "OWNER_APPROVED",
             "DECISION-M5": "OWNER_APPROVED",
         },
@@ -172,6 +175,11 @@ def _make_effective_payload() -> dict:
         "vault_standalone_handover_verified": True,
         "no_hub_plaintext_credential_mount_verified": True,
         "cloud_cpa_direct_https_verified": True,
+        "component_smoke_evidence": {
+            "cpa": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-cpa.log"},
+            "ollama": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-ollama.log"},
+            "vault": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-vault.log"},
+        },
     }
     return payload
 
@@ -181,6 +189,254 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.schema = json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
         jsonschema.validators.validator_for(cls.schema).check_schema(cls.schema)
+
+    def test_cutover_checks_components_and_snapshot(self):
+        validator = jsonschema.validators.validator_for(self.schema)(self.schema)
+        gate = validator.evolve(schema={"$ref": "#/$defs/effective_gate"})
+        gate.validate(_make_effective_payload())
+        # TRANSITION must never pass effective_gate
+        self.assertFalse(gate.is_valid(_make_transition_payload()))
+        # Missing/PENDING/IN_REVIEW/APPROVED_CONDITIONAL sub-decisions while composite M3/M4 is OWNER_APPROVED
+        for key in ("DECISION-M3-CPA", "DECISION-M3-OLLAMA", "DECISION-M4-VAULT"):
+            for status in (None, "PENDING", "IN_REVIEW", "APPROVED_CONDITIONAL"):
+                with self.subTest(key=key, status=status):
+                    snapshot = _make_effective_payload()
+                    approvals = snapshot["transition_criteria"]["owner_approvals"]
+                    if status is None:
+                        del approvals[key]
+                    else:
+                        approvals[key] = status
+                    validator.validate(snapshot)  # Historical root schema remains readable.
+                    self.assertFalse(gate.is_valid(snapshot))
+        # APPROVED_CONDITIONAL on DECISION-STD is traceable in TRANSITION, strictly rejected in EFFECTIVE
+        cond_trans = _make_transition_payload()
+        cond_trans["transition_criteria"]["owner_approvals"]["DECISION-STD"] = "APPROVED_CONDITIONAL"
+        validator.validate(cond_trans)
+        self.assertFalse(gate.is_valid(cond_trans))
+        cond_eff = _make_effective_payload()
+        cond_eff["transition_criteria"]["owner_approvals"]["DECISION-STD"] = "APPROVED_CONDITIONAL"
+        self.assertFalse(validator.is_valid(cond_eff))
+        self.assertFalse(gate.is_valid(cond_eff))
+        # Missing or non-PASS component_smoke_evidence passes root for historical readability, fails effective_gate
+        no_smoke = _make_effective_payload()
+        del no_smoke["transition_criteria"]["component_smoke_evidence"]
+        validator.validate(no_smoke)
+        self.assertFalse(gate.is_valid(no_smoke))
+        for comp in ("cpa", "ollama", "vault"):
+            with self.subTest(smoke_component=comp):
+                bad_smoke = _make_effective_payload()
+                bad_smoke["transition_criteria"]["component_smoke_evidence"][comp]["status"] = "NOT_RUN"
+                validator.validate(bad_smoke)
+                self.assertFalse(gate.is_valid(bad_smoke))
+        # Legacy SSH tunnel restoration rejected
+        bad = _make_effective_payload()
+        bad["cloud_cpa_policy"]["active_tunnel_ports"] = [18318]
+        self.assertFalse(gate.is_valid(bad))
+
+    def test_verified_docker_bridge_18318_distinguished_from_legacy_ssh_tunnel(self) -> None:
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location(
+            "check_shared_inference", ROOT / "tools" / "check-shared-inference.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+
+        # Official Cloud CPA HTTPS passes; legacy tunnel endpoints rejected
+        self.assertTrue(mod.validate_cloud_cpa_endpoint("https://cpa.in.ecarx.eu.org/v1")[0])
+        self.assertFalse(mod.validate_cloud_cpa_endpoint("http://127.0.0.1:18317/v1")[0])
+        self.assertFalse(mod.validate_cloud_cpa_endpoint("http://host.docker.internal:18318/v1")[0])
+
+        # Verified non-SSH docker-inference-gateway.py bridge on 18318 is NOT misclassified as forbidden SSH tunnel
+        cls, _ = mod.classify_port_18318_binding(
+            port=18318,
+            process_name="python.exe",
+            cmdline="python D:\\Projects\\AI-Engineering-Hub\\scripts\\docker-inference-gateway.py --listen 18318",
+            forwarding_target="127.0.0.1:18117",
+            is_ssh_tunnel=False,
+        )
+        self.assertEqual(cls, "VERIFIED_DOCKER_BRIDGE")
+
+        # Filename alone without verified process/target is NOT trusted (UNVERIFIED_SOURCE)
+        cls_unv, _ = mod.classify_port_18318_binding(
+            port=18318,
+            process_name="",
+            cmdline="docker-inference-gateway.py",
+            forwarding_target="",
+            is_ssh_tunnel=False,
+        )
+        self.assertEqual(cls_unv, "UNVERIFIED_SOURCE")
+
+        # Confirmed SSH tunnel on 18318 or 18317 is FORBIDDEN_LEGACY_SSH_TUNNEL
+        cls_ssh, _ = mod.classify_port_18318_binding(
+            port=18318,
+            process_name="ssh.exe",
+            cmdline="ssh -L 18318:127.0.0.1:8317 user@vps",
+            forwarding_target="vps:8317",
+            is_ssh_tunnel=True,
+        )
+        self.assertEqual(cls_ssh, "FORBIDDEN_LEGACY_SSH_TUNNEL")
+
+        # Verified non-SSH Docker bridge 18318 passes effective_gate when active_tunnel_ports is empty
+        validator = jsonschema.validators.validator_for(self.schema)(self.schema)
+        gate = validator.evolve(schema={"$ref": "#/$defs/effective_gate"})
+        with_bridge = _make_effective_payload()
+        with_bridge["cloud_cpa_policy"]["verified_non_ssh_docker_bridges"] = [
+            {
+                "port": 18318,
+                "script_name": "docker-inference-gateway.py",
+                "process_verified": True,
+                "cmdline_verified": True,
+                "traffic_target_verified": True,
+                "is_ssh_tunnel": False,
+                "used_as_cloud_cpa_official_endpoint": False,
+            }
+        ]
+        gate.validate(with_bridge)
+
+        # Unverified bridge (cmdline_verified=False) fails schema
+        bad_bridge = copy.deepcopy(with_bridge)
+        bad_bridge["cloud_cpa_policy"]["verified_non_ssh_docker_bridges"][0]["cmdline_verified"] = False
+        self.assertFalse(gate.is_valid(bad_bridge))
+
+    def test_legacy_owner_field_cannot_authorize_shared_infra_ops(self) -> None:
+        autopilot_schema = json.loads((ROOT / "schemas" / "model-ops-autopilot.schema.json").read_text(encoding="utf-8"))
+        exec_schema = json.loads((ROOT / "schemas" / "owner-action-execution.schema.json").read_text(encoding="utf-8"))
+
+        req_legacy = {
+            "record_type": "OWNER_ACTION_REQUEST",
+            "request_id": "req-legacy-01",
+            "action_type": "CPA_RESTART",
+            "owner": "AI-KB",
+            "target_resource": "cpa-local",
+            "requested_by": "AI-Engineering-Hub",
+            "requested_at": "2026-12-17T00:00:00Z",
+            "execution_implemented": False,
+            "parameters": {"resource_id": "cpa-local", "reason": "test"},
+            "status": "REQUESTED",
+            "reason": "legacy compatibility record",
+        }
+        req_hub = dict(req_legacy, owner="AI-HUB")
+        req_tunnel = dict(req_hub, target_resource="cloud-cpa-tunnel")
+
+        ap_val = jsonschema.validators.validator_for(autopilot_schema)(autopilot_schema)
+        ap_gate = ap_val.evolve(schema={"$ref": "#/definitions/shared_infra_owner_authorization"})
+        ap_val.validate(req_legacy)  # Historical record remains readable at root
+        ap_val.validate(req_hub)
+        ap_gate.validate(req_hub)
+        self.assertFalse(ap_gate.is_valid(req_legacy))
+        self.assertFalse(ap_gate.is_valid(req_tunnel))
+
+        rec_legacy = {
+            "record_type": "OWNER_ACTION_RECORD",
+            "request_id": "rec-legacy-01",
+            "action_type": "OLLAMA_PULL_MODEL",
+            "safety_class": "RESOURCE_MUTATION",
+            "target_resource": "ollama",
+            "owner": "AI-KB",
+            "requested_by": "AI-Engineering-Hub",
+            "requested_at": "2026-12-17T00:00:00Z",
+            "approval_state": "APPROVED",
+            "idempotency_key": "idem-01",
+            "execution_mode": "APPROVAL_REQUIRED",
+            "attempt": 1,
+            "status": "APPROVED",
+            "reason_code": "MODEL_PULL",
+        }
+        rec_hub = dict(rec_legacy, owner="AI-HUB")
+        ex_val = jsonschema.validators.validator_for(exec_schema)(exec_schema)
+        ex_gate = ex_val.evolve(schema={"$ref": "#/definitions/shared_infra_owner_authorization"})
+        ex_val.validate(rec_legacy)  # Historical record remains readable at root
+        ex_val.validate(rec_hub)
+        ex_gate.validate(rec_hub)
+        self.assertFalse(ex_gate.is_valid(rec_legacy))
+
+    def test_vault_compatibility_aliases_never_grant_aikb_ownership(self) -> None:
+        bad_vault_owner = _make_transition_payload()
+        bad_vault_owner["shared_ai_infrastructure"]["shared-vault-owner"]["owner_repo"] = "ai-kb-infra"
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(instance=bad_vault_owner, schema=self.schema)
+
+        bad_vault_writes = _make_transition_payload()
+        bad_vault_writes["shared_ai_infrastructure"]["shared-vault-owner"]["legacy_aikb_writes_disabled"] = False
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(instance=bad_vault_writes, schema=self.schema)
+
+    def test_personal_local_release_facts_never_fabricate_draft_pr_untagged_or_ci_pass(self) -> None:
+        from tools.generate_engineering_baseline import build_engineering_baseline
+        from tools.generate_handoff import build_handoff_payload
+        from tools.release_evidence import verify_candidate_pr_section
+
+        ok_b, errs_b, payload_b, md_b = build_engineering_baseline(
+            project_root=ROOT,
+            scope="standards-release",
+            allow_offline=True,
+        )
+        self.assertTrue(ok_b, errs_b)
+        assert payload_b is not None and md_b is not None
+        # No fabricated DRAFT PR in PERSONAL_LOCAL without PR
+        cand_pr = payload_b["recent_ci_facts"]["details"]["candidate_pr"]
+        self.assertEqual(cand_pr["candidate_pr_status"], "NO_PR")
+        self.assertEqual(cand_pr["pr_state"], "NO_PR")
+        self.assertFalse(cand_pr["pr_draft"])
+        # No fabricated CI_PASS when v3.2.0 release evidence is missing
+        self.assertEqual(payload_b["recent_ci_facts"]["verification_status"], "NOT_VERIFIABLE")
+        # Already-released annotated tag v3.2.0 must NOT be described as not yet created
+        self.assertIn("v3.2.0", md_b)
+        self.assertNotIn("尚未创建正式 `v3.2.0` Tag", md_b)
+        self.assertNotIn("尚未合入 main 并由官方工作流签发 `v3.2.0` Tag", md_b)
+
+        # Negative: misdescribing already-tagged v3.2.0 as not created must be rejected
+        tampered = md_b.replace(
+            "正式 Annotated Tag `v3.2.0` 已存在",
+            "尚未创建正式 `v3.2.0` Tag",
+        )
+        sec_errs, _, _ = verify_candidate_pr_section(
+            content=tampered,
+            version_str="3.2.0",
+            repository="xiefeifeihu/AI-Engineering-Standards",
+            project_root=ROOT,
+            verify_live_pr=False,
+        )
+        self.assertTrue(
+            any("CANDIDATE_PR_TAG_ALREADY_EXISTS_MISDESCRIBED" in e for e in sec_errs),
+            f"Expected tag-misdescribed error, got: {sec_errs}",
+        )
+
+        # Handoff also stays NO_PR, NOT_VERIFIABLE CI, and recognizes v3.2.0 tag
+        ok_h, errs_h, payload_h, md_h = build_handoff_payload(
+            project_root=ROOT,
+            task_id="Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT",
+            allow_offline=True,
+        )
+        self.assertTrue(ok_h, errs_h)
+        assert payload_h is not None and md_h is not None
+        self.assertEqual(payload_h["version"], "v3.2.0")
+        self.assertEqual(payload_h["ci_run"]["verification_status"], "NOT_VERIFIABLE")
+        self.assertIn("(`candidate_pr_status`)**：`NO_PR`", md_h)
+        self.assertIn("(`LATEST_RELEASED_TAG`)**：`v3.2.0`", md_h)
+        self.assertNotIn("尚未创建正式 `v3.2.0` Tag", md_h)
+
+    def test_thin_reference_and_active_templates_forbid_legacy_shared_ops_restoration(self) -> None:
+        for rel in (
+            "AGENTS.md",
+            "CLAUDE.md",
+            "docs/Standards消费端接入与工具使用协议.md",
+            "templates/VIBE-CODING-TASK-PREAMBLE.md",
+        ):
+            txt = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertIn("AIKB_VAULT_*", txt, f"{rel} missing Vault compatibility alias boundary")
+            self.assertIn("aikb-vault://", txt, f"{rel} missing Vault URI compatibility boundary")
+            self.assertNotIn("cpa-cloud: 18317", txt, f"{rel} still recommends legacy 18317 tunnel")
+
+        tpl = (ROOT / "resources" / "PROJECT-AI-RESOURCE-PROFILE.template.md").read_text(encoding="utf-8")
+        self.assertIn("https://cpa.in.ecarx.eu.org/v1", tpl)
+        self.assertNotIn("127.0.0.1:18317", tpl)
+
+        hub_reg = (ROOT / "hub" / "AI-Hub资源注册规范.md").read_text(encoding="utf-8")
+        self.assertIn("https://cpa.in.ecarx.eu.org/v1", hub_reg)
+        self.assertNotIn('owner: "ai-kb-infra"\n    endpoint: "http://127.0.0.1:18318"', hub_reg)
 
     def test_valid_transition_state_passes(self) -> None:
         payload = _make_transition_payload()
@@ -370,12 +626,14 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertIn("https://cpa.in.ecarx.eu.org/v1", mig_text)
         self.assertIn("127.0.0.1:8443", mig_text)
 
-        # Official lock remains strictly anchored to v3.1.0 immutable annotated tag until v3.2.0 formal release
+        self.assertNotIn("official locked release remains", std002_text)
+        self.assertIn("docker-inference-gateway.py", std002_text)
+        self.assertIn("RELEASE_STATUS=RELEASED", std002_text)
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(lock["version"], "3.1.0")
-        self.assertEqual(lock["tag"], "v3.1.0")
-        self.assertEqual(lock["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
-        self.assertEqual(lock["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
+        self.assertEqual(lock["version"], "3.2.0")
+        self.assertEqual(lock["tag"], "v3.2.0")
+        self.assertEqual(lock["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
+        self.assertEqual(lock["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
 
 
 if __name__ == "__main__":

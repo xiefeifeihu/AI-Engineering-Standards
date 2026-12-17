@@ -132,6 +132,27 @@
           }
         ]
       }
+    },
+    "shared_infra_owner_authorization": {
+      "description": "Strict STD-002 v2.0.0 execution authorization gate for shared AI infrastructure OWNER_ACTION_REQUEST records. Forbids legacy owner='AI-KB' from authorizing CPA/Ollama operations and rejects permanently deprecated cloud-cpa-tunnel targets.",
+      "allOf": [
+        { "$ref": "#" },
+        {
+          "properties": {
+            "record_type": { "const": "OWNER_ACTION_REQUEST" },
+            "owner": { "const": "AI-HUB" },
+            "target_resource": {
+              "not": {
+                "enum": [
+                  "cloud-cpa-tunnel",
+                  "127.0.0.1:18317",
+                  "host.docker.internal:18318"
+                ]
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "properties": {
@@ -634,7 +655,11 @@
         },
         "owner": {
           "type": "string",
-          "const": "AI-KB"
+          "enum": [
+            "AI-HUB",
+            "AI-KB"
+          ],
+          "description": "Authoritative resource owner. Under STD-002 v2.0.0, shared AI infrastructure actions (CPA/Ollama) belong to AI-HUB. AI-KB is retained for personal knowledge resources and backward-compatible parsing of historical pre-transition records only, and MUST NOT authorize AI-KB to execute shared AI infrastructure operations (enforce via #/definitions/shared_infra_owner_authorization)."
         },
         "target_resource": {
           "type": "string",

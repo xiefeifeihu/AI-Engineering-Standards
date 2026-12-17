@@ -30,6 +30,7 @@ from tools.validate_approval_contract import (
 from tools.release_evidence import (
     _query_pr_via_api,
     _query_pr_via_gh,
+    detect_local_annotated_tag,
     load_release_evidence,
     is_verified_released_evidence,
     resolve_and_verify_candidate_pr_merge_event,
@@ -1359,16 +1360,16 @@ def build_engineering_baseline(
         or (current_ver_evidence.get("snapshot_commit") if current_ver_evidence else None)
         or source_commit
     )
-    verified_ci = (
-        last_verified_ci_commit
-        or ci_commit
-        or (current_ver_evidence.get("last_verified_ci_commit") if current_ver_evidence else None)
-        or (code_candidate_commit if is_standards_release_scope else "NOT_VERIFIABLE")
-    )
     effective_ci_status = (
         ci_status
         or (current_ver_evidence.get("ci_status") if current_ver_evidence else None)
         or "NOT_VERIFIABLE"
+    )
+    verified_ci = (
+        last_verified_ci_commit
+        or ci_commit
+        or (current_ver_evidence.get("last_verified_ci_commit") if current_ver_evidence else None)
+        or (code_candidate_commit if (is_standards_release_scope and effective_ci_status == "PASS") else "NOT_VERIFIABLE")
     )
     effective_push_run = (
         push_run_id
@@ -1402,7 +1403,40 @@ def build_engineering_baseline(
                 f"CANDIDATE_PR_INVALID_STATUS: candidate_pr_status '{effective_pr_status}' must be DRAFT, OPEN, MERGED, CLOSED or NO_PR"
             )
     else:
-        effective_pr_status = "NO_PR" if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR" else "DRAFT"
+        if current_ver_evidence and current_ver_evidence.get("pr_status") == "NO_PR":
+            effective_pr_status = "NO_PR"
+        elif (
+            proj_info.get("release_profile") == "PERSONAL_LOCAL"
+            and eff_cand_pr_number is None
+            and candidate_pr_head is None
+            and candidate_pr_merge_event is None
+            and candidate_pr_draft is None
+        ):
+            effective_pr_status = "NO_PR"
+        else:
+            effective_pr_status = "DRAFT"
+
+    repo_file_ver = (
+        (project_root / "VERSION").read_text(encoding="utf-8-sig").strip().lstrip("v")
+        if (project_root / "VERSION").is_file()
+        else ""
+    )
+    local_ver_tag = (
+        detect_local_annotated_tag(project_root, f"v{version_str}")
+        if (
+            is_standards_release_scope
+            and not is_current_version_released
+            and (effective_pr_status == "NO_PR" or (repo_file_ver and repo_file_ver == version_str))
+        )
+        else None
+    )
+    lock_matches_local_tag = bool(
+        local_ver_tag
+        and str(lock_data.get("version") or "").lstrip("v") == version_str
+        and lock_data.get("tag") == local_ver_tag["tag"]
+        and lock_data.get("tag_object_sha") == local_ver_tag["tag_object_sha"]
+        and lock_data.get("peeled_commit") == local_ver_tag["peeled_commit"]
+    )
 
     # Validate candidate_commit is a real Git commit (F13 Rule 2)
     if (project_root / ".git").exists():
@@ -1530,6 +1564,14 @@ def build_engineering_baseline(
                 )
         elif effective_ci_status == "PASS":
             pending_text = f"{pr_label} CI 已通过，等待 ChatGPT 独立复核与唯一 Owner 批准合入 main，由 main CI 自动签发 v{version_str} Annotated Tag。"
+        elif effective_pr_status == "NO_PR" and local_ver_tag is not None:
+            pending_text = (
+                f"正式 Annotated Tag {local_ver_tag['tag']} (Peeled {local_ver_tag['peeled_commit'][:8]}) 已存在，"
+                f"但缺失完整发布流程凭证 (docs/release-evidence/v{version_str}.json) 与主线双平台真实 CI 通过记录；"
+                "实测完成前严格保持 NOT_VERIFIABLE，严禁伪造 CI_PASS"
+            )
+        elif effective_pr_status == "NO_PR":
+            pending_text = f"PERSONAL_LOCAL 无 PR 本地候选 ({code_candidate_commit[:8]}) 待实测核验；未执行远端 CI 前严格保持 NOT_VERIFIABLE，严禁虚构 DRAFT PR 或伪造 CI_PASS"
         else:
             pending_text = f"当前候选 Commit ({code_candidate_commit[:8]}) 待推送到 GitHub Actions 远端触发 Windows/Ubuntu 双平台真实 CI 完整运行；实测完成前严格保持 NOT_VERIFIABLE，严禁本地伪造 PASS"
 
@@ -1625,7 +1667,13 @@ def build_engineering_baseline(
     elif effective_pr_status == "NO_PR" and release_status_str == "RELEASED":
         summary_text = f"主线运行 {effective_push_run} 双平台各 {effective_test_count} 项通过，已签发 v{version_str}。"
     elif effective_pr_status == "NO_PR" and effective_ci_status != "PASS":
-        summary_text = "本地候选未核验远端 CI，本地测试单独记录。"
+        if local_ver_tag is not None:
+            summary_text = (
+                f"PERSONAL_LOCAL 无 PR 模式：正式 Annotated Tag {local_ver_tag['tag']} 已存在，"
+                "但缺失完整发布流程与主线双平台 CI 凭证，保持 NOT_VERIFIABLE（严禁生成 CI_PASS）"
+            )
+        else:
+            summary_text = "本地候选未核验远端 CI，本地测试单独记录。"
     elif not is_standards_release_scope:
         if effective_ci_status == "PASS":
             if effective_push_run and effective_pr_run:
@@ -1776,21 +1824,38 @@ def build_engineering_baseline(
             "vtip-platform-catalog (Read-Only Reference)",
             "vtip-ai-sidecar (Read-Only Reference)",
         ]
-        eff_open_issues: List[Dict[str, Any]] = [
-            {
-                "issue_id": "AIHUB-FIRST-CONSUMER-PILOT-001",
-                "summary": "AI-Hub 是首个消费端试点，待 Standards 正式发布后由 AI-Hub Owner 独立批准并执行；AI-KB、VTIP、SideCar 不在本轮范围",
-                "status": "DEFERRED",
-            }
-        ]
-        eff_pending_approvals: List[Dict[str, Any]] = [
-            {
-                "item_id": "PR-REVIEW-STANDARDS-V3-001",
-                "summary": "等待 Draft PR 阶段由 ChatGPT 独立读取 GitHub PR Diff 审核并由 Owner 批准合入 main",
-                "required_approver": "OWNER",
-                "status": "OWNER_APPROVAL_REQUIRED",
-            }
-        ]
+        if effective_pr_status == "NO_PR" and local_ver_tag is not None:
+            eff_open_issues = [
+                {
+                    "issue_id": "STD030-RELEASE-EVIDENCE-GAP",
+                    "summary": f"正式 Annotated Tag {local_ver_tag['tag']} 已存在且自锁身份一致，但缺失 docs/release-evidence/v{version_str}.json 与主线双平台 CI 凭证（保持 NOT_VERIFIABLE）",
+                    "status": "OPEN",
+                }
+            ]
+            eff_pending_approvals = [
+                {
+                    "item_id": "STD030-APPROVAL-AND-CUTOVER",
+                    "summary": "D13 文档审批 (IN_REVIEW)、补丁版本评估与生产迁移有效态切换门禁 (EFFECTIVE / #/$defs/effective_gate) 待独立复核与 Owner 显式批准",
+                    "required_approver": "OWNER",
+                    "status": "OWNER_APPROVAL_REQUIRED",
+                }
+            ]
+        else:
+            eff_open_issues = [
+                {
+                    "issue_id": "AIHUB-FIRST-CONSUMER-PILOT-001",
+                    "summary": "AI-Hub 是首个消费端试点，待 Standards 正式发布后由 AI-Hub Owner 独立批准并执行；AI-KB、VTIP、SideCar 不在本轮范围",
+                    "status": "DEFERRED",
+                }
+            ]
+            eff_pending_approvals = [
+                {
+                    "item_id": "PR-REVIEW-STANDARDS-V3-001",
+                    "summary": "等待 Draft PR 阶段由 ChatGPT 独立读取 GitHub PR Diff 审核并由 Owner 批准合入 main",
+                    "required_approver": "OWNER",
+                    "status": "OWNER_APPROVAL_REQUIRED",
+                }
+            ]
     else:
         manifest_arch = manifest.get("architecture_boundaries") or manifest.get("boundaries") or {}
         raw_ro = manifest_arch.get("read_only_boundaries") or manifest_arch.get("read_only") or []
@@ -2032,6 +2097,19 @@ def build_engineering_baseline(
         md_lines.extend([
             f"- **正式发布标签 (`release_tag`)**：`{std_active_ev['release_tag']}`",
             f"- **正式发布状态**：`RELEASED`（官方 main 上的 Annotated Tag `{std_active_ev['release_tag']}`，Tag Object SHA: `{std_active_ev['tag_object_sha']}`，Peeled Commit: `{std_active_ev['peeled_commit']}`，main CI Run {std_active_ev.get('main_ci_run_id') or std_active_ev['push_run_id']} 双平台全绿，{std_active_ev['test_count']} tests PASS）。",
+        ])
+    elif is_standards_release_scope and local_ver_tag is not None:
+        md_lines.extend([
+            f"- **已签发正式标签 (`RELEASED_TAG`)**：`{local_ver_tag['tag']}`（Annotated Tag Object SHA: `{local_ver_tag['tag_object_sha']}`，Peeled Commit: `{local_ver_tag['peeled_commit']}`；已在 Git 核验存在）",
+            f"- **官方自锁身份核对 (`self_lock_identity`)**：`{'CONSISTENT' if lock_matches_local_tag else 'MISMATCH'}`（`standards.lock.json` 锁定 `{lock_data.get('tag')}` / `{lock_data.get('peeled_commit')}`）",
+            *(
+                [
+                    f"- **最近完整 CI 凭证历史标签 (`LATEST_CI_VERIFIED_RELEASE_TAG`)**：`{std_active_ev.get('release_tag')}`（Tag Object SHA: `{std_active_ev.get('tag_object_sha')}`，Peeled Commit: `{std_active_ev.get('peeled_commit')}`；仅代表最近一份已补齐双平台 CI 凭证的历史发布记录，不替代已签发标签 `{local_ver_tag['tag']}`）"
+                ]
+                if std_active_ev and std_active_ev.get("release_flow_status") == "RELEASED"
+                else []
+            ),
+            f"- **发布流程证据与 CI 验收状态**：`NOT_VERIFIABLE`（正式 Annotated Tag `{local_ver_tag['tag']}` 已存在，但缺少 `docs/release-evidence/v{version_str}.json` 与目标提交主线双平台 CI 通过记录；严禁将缺失证据伪造为 `CI_PASS`，亦不得将已签发标签描述为尚未创建；文档审批、生产迁移切换与 Owner 批准状态均独立核验）。",
         ])
     elif is_standards_release_scope and std_active_ev and std_active_ev.get("release_flow_status") == "RELEASED":
         md_lines.extend([
@@ -2302,6 +2380,14 @@ def build_engineering_baseline(
                 f"- **当前候选 PR 合并者 (`candidate_pr_merged_by`)**：`{verified_merged_by}`",
                 f"- 当前候选版本：`{version_str}`；{pr_label}（状态：`MERGED`）已由 `{verified_merged_by}` 合入官方 `{eff_cand_pr_base}`（Merge Commit: `{verified_merge_commit}`）。",
             ])
+        elif effective_pr_status == "NO_PR" and local_ver_tag is not None:
+            section19_lines.append(
+                f"- 正式 Annotated Tag `v{version_str}` 已存在（Tag Object SHA: `{local_ver_tag['tag_object_sha']}`，Peeled Commit: `{local_ver_tag['peeled_commit']}`），当前为 `PERSONAL_LOCAL` 无 PR 模式（`candidate_pr_status=NO_PR`）；因缺少 `docs/release-evidence/v{version_str}.json` 与主线双平台 CI 凭证，发布流程验收状态保持 `NOT_VERIFIABLE`（`RELEASE_STATUS={release_status_str}`），严禁虚构 DRAFT PR 或伪造 `CI_PASS`。"
+            )
+        elif effective_pr_status == "NO_PR":
+            section19_lines.append(
+                f"- 当前本地候选版本：`{version_str}`（`PERSONAL_LOCAL` 无 PR 模式，`candidate_pr_status=NO_PR`），尚未创建正式 `v{version_str}` Tag；远端 CI 实测通过前保持 `NOT_VERIFIABLE`。"
+            )
         else:
             section19_lines.append(
                 f"- 当前候选版本：`{version_str}`；{pr_label}（状态：`{effective_pr_status}`，`PR_STATE={pr_state_str}`，`PR_DRAFT={str(pr_draft_bool).lower()}`）尚未合入官方 `{eff_cand_pr_base}`，尚未创建正式 `v{version_str}` Tag。"

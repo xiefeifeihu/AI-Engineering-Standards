@@ -2341,8 +2341,12 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
         self.assertIn(res["remote_latest_status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0"))
-        if res["tag"] == "v3.1.0":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0"))
+        if res["tag"] == "v3.2.0":
+            self.assertEqual(res["version"], "3.2.0")
+            self.assertEqual(res["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
+            self.assertEqual(res["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
+        elif res["tag"] == "v3.1.0":
             self.assertEqual(res["version"], "3.1.0")
             self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
             self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
@@ -3690,8 +3694,12 @@ COMMIT_HASH=4538b8ba29cb9413782c4197e73bddab64849d82
             ci_status_override="PASS",
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0"))
-        if res["tag"] == "v3.1.0":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0"))
+        if res["tag"] == "v3.2.0":
+            self.assertEqual(res["version"], "3.2.0")
+            self.assertEqual(res["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
+            self.assertEqual(res["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
+        elif res["tag"] == "v3.1.0":
             self.assertEqual(res["version"], "3.1.0")
             self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
             self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
