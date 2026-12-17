@@ -370,7 +370,11 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
     def test_personal_local_release_facts_never_fabricate_draft_pr_untagged_or_ci_pass(self) -> None:
         from tools.generate_engineering_baseline import build_engineering_baseline
         from tools.generate_handoff import build_handoff_payload
-        from tools.release_evidence import verify_candidate_pr_section
+        from tools.release_evidence import detect_local_annotated_tag, verify_candidate_pr_section
+
+        current_ver = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip().lstrip("v")
+        current_tag = f"v{current_ver}"
+        current_tag_exists = detect_local_annotated_tag(ROOT, current_tag) is not None
 
         ok_b, errs_b, payload_b, md_b = build_engineering_baseline(
             project_root=ROOT,
@@ -384,31 +388,46 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertEqual(cand_pr["candidate_pr_status"], "NO_PR")
         self.assertEqual(cand_pr["pr_state"], "NO_PR")
         self.assertFalse(cand_pr["pr_draft"])
-        # No fabricated CI_PASS when v3.2.0 release evidence is missing
+        # No fabricated CI_PASS when current release evidence is missing
         self.assertEqual(payload_b["recent_ci_facts"]["verification_status"], "NOT_VERIFIABLE")
-        # Already-released annotated tag v3.2.0 must NOT be described as not yet created
-        self.assertIn("v3.2.0", md_b)
-        self.assertNotIn("尚未创建正式 `v3.2.0` Tag", md_b)
-        self.assertNotIn("尚未合入 main 并由官方工作流签发 `v3.2.0` Tag", md_b)
+        # Already-released annotated tag must NOT be described as not yet created
+        self.assertIn(current_tag, md_b)
+        if current_tag_exists:
+            self.assertNotIn(f"尚未创建正式 `{current_tag}` Tag", md_b)
+            self.assertNotIn(f"尚未合入 main 并由官方工作流签发 `{current_tag}` Tag", md_b)
 
-        # Negative: misdescribing already-tagged v3.2.0 as not created must be rejected
-        tampered = md_b.replace(
-            "正式 Annotated Tag `v3.2.0` 已存在",
-            "尚未创建正式 `v3.2.0` Tag",
-        )
-        sec_errs, _, _ = verify_candidate_pr_section(
-            content=tampered,
+            # Negative: misdescribing already-tagged current version as not created must be rejected
+            tampered = md_b.replace(
+                f"正式 Annotated Tag `{current_tag}` 已存在",
+                f"尚未创建正式 `{current_tag}` Tag",
+            )
+            sec_errs, _, _ = verify_candidate_pr_section(
+                content=tampered,
+                version_str=current_ver,
+                repository="xiefeifeihu/AI-Engineering-Standards",
+                project_root=ROOT,
+                verify_live_pr=False,
+            )
+            self.assertTrue(
+                any("CANDIDATE_PR_TAG_ALREADY_EXISTS_MISDESCRIBED" in e for e in sec_errs),
+                f"Expected tag-misdescribed error for {current_tag}, got: {sec_errs}",
+            )
+
+        # Negative: misdescribing already-tagged immutable v3.2.0 as not created must always be rejected
+        tampered_v320 = md_b + "\n尚未创建正式 `v3.2.0` Tag\n"
+        sec_errs_320, _, _ = verify_candidate_pr_section(
+            content=tampered_v320,
             version_str="3.2.0",
             repository="xiefeifeihu/AI-Engineering-Standards",
             project_root=ROOT,
             verify_live_pr=False,
         )
         self.assertTrue(
-            any("CANDIDATE_PR_TAG_ALREADY_EXISTS_MISDESCRIBED" in e for e in sec_errs),
-            f"Expected tag-misdescribed error, got: {sec_errs}",
+            any("CANDIDATE_PR_TAG_ALREADY_EXISTS_MISDESCRIBED" in e for e in sec_errs_320),
+            f"Expected tag-misdescribed error for v3.2.0, got: {sec_errs_320}",
         )
 
-        # Handoff also stays NO_PR, NOT_VERIFIABLE CI, and recognizes v3.2.0 tag
+        # Handoff also stays NO_PR, NOT_VERIFIABLE CI, and recognizes current/latest released tag
         ok_h, errs_h, payload_h, md_h = build_handoff_payload(
             project_root=ROOT,
             task_id="Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT",
@@ -416,11 +435,12 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         )
         self.assertTrue(ok_h, errs_h)
         assert payload_h is not None and md_h is not None
-        self.assertEqual(payload_h["version"], "v3.2.0")
+        self.assertEqual(payload_h["version"], current_tag)
         self.assertEqual(payload_h["ci_run"]["verification_status"], "NOT_VERIFIABLE")
         self.assertIn("(`candidate_pr_status`)**：`NO_PR`", md_h)
-        self.assertIn("(`LATEST_RELEASED_TAG`)**：`v3.2.0`", md_h)
-        self.assertNotIn("尚未创建正式 `v3.2.0` Tag", md_h)
+        if current_tag_exists:
+            self.assertIn(f"(`LATEST_RELEASED_TAG`)**：`{current_tag}`", md_h)
+            self.assertNotIn(f"尚未创建正式 `{current_tag}` Tag", md_h)
 
     def test_thin_reference_and_active_templates_forbid_legacy_shared_ops_restoration(self) -> None:
         for rel in (
@@ -635,10 +655,15 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertIn("docker-inference-gateway.py", std002_text)
         self.assertIn("RELEASE_STATUS=RELEASED", std002_text)
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(lock["version"], "3.2.0")
-        self.assertEqual(lock["tag"], "v3.2.0")
-        self.assertEqual(lock["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
-        self.assertEqual(lock["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
+        self.assertIn(lock["version"], ("3.2.0", "3.2.1"))
+        self.assertEqual(lock["tag"], f"v{lock['version']}")
+        # Preserve exact immutable v3.2.0 quad either as current lock or in previous_locks
+        all_locks = [lock] + list(lock.get("previous_locks") or [])
+        v320_entries = [entry for entry in all_locks if entry.get("tag") == "v3.2.0"]
+        self.assertEqual(len(v320_entries), 1, "Immutable v3.2.0 lock record must be preserved")
+        self.assertEqual(v320_entries[0]["version"], "3.2.0")
+        self.assertEqual(v320_entries[0]["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
+        self.assertEqual(v320_entries[0]["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
 
     def _load_check_shared_inference(self):
         spec = importlib.util.spec_from_file_location(

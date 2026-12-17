@@ -4,6 +4,22 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 
 ## [Unreleased]
 
+## [3.2.1] - 2026-12-17
+
+> RELEASE_STATUS=RELEASED | VERSION=3.2.1 | TAG=v3.2.1 | RELEASE_PROFILE=PERSONAL_LOCAL | MAIN_CI=NOT_VERIFIABLE (local full verification PASS; remote dual-OS CI not executed in PERSONAL_LOCAL mode)
+
+- **Std-030 独立评审修复与补丁签发 (`STD-002 v2.0.0` / `STD-033` / `v3.2.1`)**：
+  - **F01 严格生效门禁与三层实体证据校验**：保持 `schemas/shared-infra-ownership-transition.schema.json` 根 Schema 历史兼容；在 `#/$defs/effective_gate` 引入 `#/$defs/durable_evidence_ref` 拒绝空串、纯空白、路径穿越、绝对路径与临时 `.artifacts/` 引用；新增官方复用校验器 `tools/validate_shared_infra_cutover.py`，独立输出 `root_schema_status`、`strict_gate_status`、`physical_evidence_status` 与 `listener_classification_status`，执行受控证据根目录校验、防穿越/防符号链接逃逸、文件 SHA-256 一致性、`T01`–`T10` 逐项追溯与 `cpa`/`ollama`/`vault` 独立冒烟校验。
+  - **F02 `18317`/`18318` 端口与转发目标严格分类**：重构 `tools/check-shared-inference.py` 的 `classify_port_18318_binding` 与回环地址/端口/进程/脚本解析逻辑，禁止字符串前缀或文件名子串放行，区分 `18317` 非 SSH 占用（`FORBIDDEN_RESERVED_LEGACY_PORT`）与已确认 SSH 隧道（`FORBIDDEN_LEGACY_SSH_TUNNEL`），并将分类逻辑接入 `tools/validate_shared_infra_cutover.py`。
+  - **M5 追加式长期证据契约与 `PERSONAL_LOCAL` 候选登记**：在 `STD-002` §3.1、`STD-033` §10.5 与 `docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md` §3.1 固化原始 M5 不可变 + 独立补充记录 SHA-256 关联契约；在 `docs/DECISION-RECORD.md` §2.1 登记后续候选提案 `CAND-PL-001`（`PROPOSED`）。
+  - **工程规则纳入受控跟踪与下游解锁**：将 `GEMINI.md` 纳入 Git 管理并接入薄引用边界回归检查，签发正式附注 Tag `v3.2.1`（保留历史不可变 `v3.2.0` Tag `dc4d2e088a539a057113d6f11de50cbb867c265c` / `837a2f00756905aceb902afb47dc36e248578bc3` 不变），解除下游消费端保持锁定 `v3.2.0` 时的 `UNAUTHORIZED_POST_TAG_COMMIT_BLOCKED` 阻断。
+
+## [3.2.0] - 2026-12-16
+
+> RELEASE_STATUS=RELEASED | VERSION=3.2.0 | TAG=v3.2.0 | PEELED_COMMIT=837a2f00756905aceb902afb47dc36e248578bc3 | TAG_OBJECT_SHA=dc4d2e088a539a057113d6f11de50cbb867c265c | RELEASE_PROFILE=PERSONAL_LOCAL | MAIN_CI=NOT_VERIFIABLE
+
+- **Std-030 共享 AI 基础设施所有权单版本双态契约 (`STD-002 v2.0.0`)**：定义 `TRANSITION` 与 `EFFECTIVE` 双态契约、`schemas/shared-infra-ownership-transition.schema.json`、Cloud CPA 官方私有直连入口 `https://cpa.in.ecarx.eu.org/v1`、永久废弃 `18317`/`18318` SSH 隧道与 `cloud-cpa-tunnel.cmd`、独立回环 Vault Owner（`127.0.0.1:8443`）隔离及六项迁移红线。
+
 ## [3.1.0] - 2026-12-14
 
 > RELEASE_STATUS=RELEASED | VERSION=3.1.0 | TAG=v3.1.0 | PEELED_COMMIT=a7fbbb90507519ac089ca9a805113e583d149249 | TAG_OBJECT_SHA=fae1ecb5a2d992acaedae2eccd3b175966d5966c | MAIN_CI=PASS (Run 49231914822, 382 tests per platform)
