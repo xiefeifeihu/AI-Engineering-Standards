@@ -2341,8 +2341,13 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
         self.assertIn(res["remote_latest_status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1"))
-        if res["tag"] == "v3.2.1":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1", "v3.2.2"))
+        if res["tag"] == "v3.2.2":
+            self.assertEqual(res["version"], "3.2.2")
+            self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
+            self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
+            self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
+        elif res["tag"] == "v3.2.1":
             self.assertEqual(res["version"], "3.2.1")
             self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
             self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
@@ -3773,8 +3778,13 @@ COMMIT_HASH=4538b8ba29cb9413782c4197e73bddab64849d82
             ci_status_override="PASS",
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1"))
-        if res["tag"] == "v3.2.1":
+        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1", "v3.2.2"))
+        if res["tag"] == "v3.2.2":
+            self.assertEqual(res["version"], "3.2.2")
+            self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
+            self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
+            self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
+        elif res["tag"] == "v3.2.1":
             self.assertEqual(res["version"], "3.2.1")
             self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
             self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")

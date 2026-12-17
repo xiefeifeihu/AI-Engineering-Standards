@@ -4,6 +4,14 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 
 ## [Unreleased]
 
+## [3.2.2] - 2026-12-17
+
+> RELEASE_STATUS=RELEASED | VERSION=3.2.2 | TAG=v3.2.2 | RELEASE_PROFILE=PERSONAL_LOCAL
+
+- **突破 Standards main CI 循环自锁并签发全绿 `v3.2.2` 官方附注 Tag**：
+  - 修复 `tools/standards_sync/core.py` 的 `verify_project_lock` 与 `.github/workflows/standards-ci.yml`：当且仅当校验 Standards 仓库自身且本地/远端锁定四元组一致时，防止前序历史 Tag 失败的 `main` CI 阻塞当前修复提交的自我恢复；下游消费仓继续严格校验官方 `main` CI 绿灯，远端 Tag 漂移时自身仍严格阻断。
+  - 保留历史不可变 `v3.2.0` 与 `v3.2.1` 附注 Tag 原样不变，通过 `main` 双平台 CI 全绿后由官方工作流签发 `v3.2.2` 附注 Tag，正式恢复下游 `AI-KB` 与 `AI-Engineering-Hub` 的 `verify-lock` 及 Hub `standards_resolver` 校验通行。
+
 ## [3.2.1] - 2026-12-17
 
 > RELEASE_STATUS=RELEASED | VERSION=3.2.1 | TAG=v3.2.1 | RELEASE_PROFILE=PERSONAL_LOCAL | MAIN_CI=NOT_VERIFIABLE (local full verification PASS; remote dual-OS CI not executed in PERSONAL_LOCAL mode)

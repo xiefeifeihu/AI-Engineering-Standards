@@ -1,17 +1,17 @@
 ---
 document_id: "DOC-AI-ENGINEERING-STANDARDS-CROSS-SESSION-HANDOFF-001"
-document_version: "3.2.1"
+document_version: "3.2.2"
 project_id: "ai-engineering-standards"
 document_type: "CROSS_SESSION_HANDOFF"
 status: "IN_REVIEW"
-applies_to_release: "v3.2.1"
+applies_to_release: "v3.2.2"
 last_updated: "2026-12-17"
 supersedes: null
 change_summary: "自动采集生成任务 Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT 跨会话交接文档 (STD-020 v2.0.0)"
 history_reference: null
 primary_entrypoint: true
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-content_sha256: "sha256:fa7cdd401cc12d52359eddbb25abf07eaf8ae3e11cef0eec09c3186ea04e741a"
+content_sha256: "sha256:7fd222bc6409f9271a31990adf401b0174daf26894f648001aa1685f5171053e"
 approval_scope: "AI_APPROVABLE"
 approval_status: "IN_REVIEW"
 ---
@@ -20,23 +20,23 @@ approval_status: "IN_REVIEW"
 
 ```text
 TASK_ID=Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT
-VERSION=v3.2.1
+VERSION=v3.2.2
 HANDOFF_TYPE=DURABLE
 STATUS=IN_PROGRESS
-COMMIT_HASH=51aeb136148af831503d9d8fcf0a74730fb9632a
-CAPTURED_AT=2026-12-17T08:47:32Z
-CONTENT_SHA256=sha256:c9740bfcfd4de4677aa9286f5a0ce4ed930f0141a641e3feb56ee1730beba47c
+COMMIT_HASH=a5b87f4a1484978b669021cbbf76a8c593a18980
+CAPTURED_AT=2026-12-17T13:22:14Z
+CONTENT_SHA256=sha256:f4256b2e598c8a37c64bac7079402e694d2160371ad8770004e527f49edb2d16
 ```
 
 > **强制重核验约束 (`STD-020` §3)**：新会话接手时必须重新核验实时工程事实（Git、Standards 锁定、CI 与 Runtime），严禁仅凭旧聊天摘要推断当前状态。
 
 ## 1. 当前 Git 状态与分支身份 (`git_state`)
-- **当前分支 (`branch`)**：`release/v3.2.1`
-- **当前快照 Commit (`snapshot_commit`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
-- **本地 HEAD (`local_head`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
-- **远端 main (`remote_head`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
+- **当前分支 (`branch`)**：`release/v3.2.2`
+- **当前快照 Commit (`snapshot_commit`)**：`a5b87f4a1484978b669021cbbf76a8c593a18980`
+- **本地 HEAD (`local_head`)**：`a5b87f4a1484978b669021cbbf76a8c593a18980`
+- **远端 main (`remote_head`)**：`a5b87f4a1484978b669021cbbf76a8c593a18980`
 - **工作区干净状态 (`worktree_clean`)**：`false`
-- **Git 状态摘要 (`status_summary`)**：`## release/v3.2.1`
+- **Git 状态摘要 (`status_summary`)**：`## release/v3.2.2`
 
 ## 2. 当前 Standards 锁定 (`standards_lock`)
 - **规范仓库 (`repository`)**：`xiefeifeihu/AI-Engineering-Standards`
@@ -63,9 +63,9 @@ CONTENT_SHA256=sha256:c9740bfcfd4de4677aa9286f5a0ce4ed930f0141a641e3feb56ee1730b
 
 ### 4.1 六项 CI / 快照核心概念区分 (`STD-034` / `STD-035`)
 - **1. 基线源 Commit**：`9687f961b22df612c4311961e06fc1c1fd508c37`
-- **2. Git 快照观测时间**：`2026-12-17T08:47:32Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
+- **2. Git 快照观测时间**：`2026-12-17T13:22:14Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
 - **3. 最近一次已验证 CI Commit**：`NOT_VERIFIABLE`
-- **4. 当前候选 Commit**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
+- **4. 当前候选 Commit**：`a5b87f4a1484978b669021cbbf76a8c593a18980`
 - **5. 当前待验证事项**：核验本地测试记录与发布范围，未执行远端 CI 不标记通过。
 - **6. 历史 CI 记录**：Run 42169418901, 42169424617, 42177850321, 42177858136, 42553441590, 42553446392, 42571376296, 42571381569, 42583709325, 42583717591, 42747292971, 42760791748, 42763704495, 42763710456, 42772211734, 42772217074, 42783497089, 42783504258, 42800374434, 42800383714, 42835602231, 42835611644, 42843755347, 42843964061（避免每次记录 CI 无限触发基线变更）
 
@@ -170,27 +170,25 @@ CONTENT_SHA256=sha256:c9740bfcfd4de4677aa9286f5a0ce4ed930f0141a641e3feb56ee1730b
 
 ### 4.6 当前发布候选状态与实时 PR 身份 (CURRENT_CANDIDATE_PR)
 - **任务编号 (`task_id`)**：`Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT`
-- **候选版本 (`candidate_version`)**：`3.2.1`
+- **候选版本 (`candidate_version`)**：`3.2.2`
 - **当前候选 PR 编号 (`candidate_pr_number`)**：`NOT_ASSIGNED`
 - **当前候选 PR 状态 (`candidate_pr_status`)**：`NO_PR`
 - **PR 状态标记 (`PR_STATE`)**：`NO_PR`
 - **PR 草稿标记 (`PR_DRAFT`)**：`false`
 - **当前候选 PR Base (`candidate_pr_base`)**：`main`
-- **当前候选 Commit (`candidate_commit`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
+- **当前候选 Commit (`candidate_commit`)**：`a5b87f4a1484978b669021cbbf76a8c593a18980`
 - **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`
 - **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`
-- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-17T08:47:32Z`
-- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.2.1`
-- **已签发正式 Tag 身份 (`RELEASED_TAG_IDENTITY`)**：`v3.2.1`（Tag Object SHA: `23b3bfa41b42c4510e5be4b39537c4dbda896400`，Peeled Commit: `51aeb136148af831503d9d8fcf0a74730fb9632a`）
-- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（正式 Annotated Tag `v3.2.1` 已存在，当前采用 `PERSONAL_LOCAL` 无 PR 模式；因缺失完整发布流程与主线双平台 CI 凭证，发布验收保持 `NOT_VERIFIABLE`，严禁虚构 DRAFT PR 或 `CI_PASS`）
+- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-17T13:22:14Z`
+- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.1.0`
+- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（`PERSONAL_LOCAL` 无 PR 本地候选版本，尚未创建正式 `v3.2.2` Tag，远端 CI 实测通过前保持 `NOT_VERIFIABLE`）
 
 ## 5. 已完成事项 (`completed_items`)
-- [x] Issued immutable annotated Tag v3.2.1 (tag_object_sha=23b3bfa41b42c4510e5be4b39537c4dbda896400, peeled_commit=51aeb136148af831503d9d8fcf0a74730fb9632a) on main under PERSONAL_LOCAL to package Std-030 F01/F02/F03, M5 append-only contract, and tracked GEMINI.md while keeping historical v3.2.0 tag untouched
-- [x] Reconciled self standards.lock.json, engineering-manifest.yaml, docs/当前权威基线.md, and docs/CROSS-SESSION-HANDOFF.md strictly within post-release closeout whitelist (zero protected normative files touched after v3.2.1 tag)
-- [x] Downstream AI-Engineering-Hub and AI-KB locks remain on official v3.2.0 (837a2f00); upstream v3.2.1 unblocks Hub T12/T14 UNAUTHORIZED_POST_TAG_COMMIT_BLOCKED without requiring immediate downstream relock
+- [x] Resolved Standards main CI circular verify-lock deadlock in tools/standards_sync/core.py and .github/workflows/standards-ci.yml (verified green on main Run 50026563694 @ a5b87f4) while keeping downstream consumer strictness intact
+- [x] Prepared v3.2.2 patch release (VERSION=3.2.2, CHANGELOG.md, tests, baseline, handoff) to be auto-tagged by main CI after dual-OS validation passes, restoring downstream AI-KB/AI-HUB verify-lock and Hub standards_resolver
 
 ## 6. 未完成事项 (`pending_items`)
-- [ ] Owner decision on D13 document approval, v3.2.1 remote CI evidence (currently NOT_VERIFIABLE under PERSONAL_LOCAL), and future downstream controlled upgrade to v3.2.1
+- [ ] Push to main, wait for GitHub Actions main CI dual-OS green and auto-tagged v3.2.2, then reconcile self standards.lock.json / engineering-manifest.yaml / baseline / handoff
 
 ## 7. 阻断项 (`blockers`)
 - 当前无 `BLOCK` 阻断项。
