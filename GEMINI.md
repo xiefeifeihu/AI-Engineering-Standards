@@ -1,0 +1,35 @@
+# GEMINI.md — AI Engineering Standards 项目核心规则（Always-On）
+
+> **权威入口与去重声明**：本仓库是全平台工程规范的**唯一事实源（Single Source of Truth）**，既有项目级规则锚点为 [`AGENTS.md`](./AGENTS.md)（`STD-034` 十五项铁律 A–O）、[`VERSION`](./VERSION)、[`standards.lock.json`](./standards.lock.json) 与 [`docs/当前权威基线.md`](./docs/当前权威基线.md)。不在规则文件中硬编码易漂移的版本号或 Commit / Tag SHA，精确版本始终以 `VERSION` 与 `standards.lock.json` 为准。
+
+## 1. 项目定位与范围边界
+
+- **定位**：制定并维护跨工程共享架构、研发、测试、文档、发布、证据与运行契约（`STD-001` 至 `STD-035`）、JSON Schema、模板及官方校验器；不替下游产品实现其业务代码。
+- **跨仓边界**：严禁未经独立授权修改 `AI-KB`、`AI-Engineering-Hub`、`vtip-ai-sidecar`、`vtip-platform-catalog` 或 `AI-Hub-Verify` 仓库及生产资产；下游工程锁定哪一版 Standards 由各自 `standards.lock.json` 与正式决策决定，不得擅自强制升级。
+
+## 2. 共享 AI 基础设施属主契约基线（`STD-002` `EFFECTIVE`）
+
+- **AI-Engineering-Hub（共享基础设施独占属主）**：Local CPA（`127.0.0.1:18117`）、Cloud CPA 私有直连运维治理（`https://cpa.in.ecarx.eu.org/v1`）、Ollama（`127.0.0.1:11434`）、独立 Vault 服务源码与受控运维（`hub-vault-owner.service`，`127.0.0.1:8443`）、共享模型目录、路由策略、统一项目额度与执行归因。
+- **AI-KB（个人知识独占属主）**：个人知识生产、`AI-KB Control Center`、RAGFlow 及知识数据面（MySQL/ES/Valkey/MinIO）、知识资料与授权范围、资料外发授权策略（`hub_override_forbidden=true`）及单 Run 业务迭代保护。
+- **安全与兼容不变量**：
+  - Vault 保持独立回环 mTLS 进程，Hub 主应用零明文凭据目录挂载。
+  - 物理路径保留在 `D:\AI-KB\` 不代表逻辑属主归属 AI-KB；既有 `AIKB_VAULT_*` 与 `aikb-vault://` 兼容别名不影响正式属主判定。
+  - 历史 `18317` / `18318` SSH 隧道禁用规则须按服务身份与进程区分合法 `docker-inference-gateway.py`（Docker 桥接 `18318`），禁止仅凭端口号误判。
+
+## 3. 版本发布与 `PERSONAL_LOCAL` 纪律
+
+- **严禁篡改历史发布**：禁止覆盖、移动或重新签发已发布的正式附注 Tag（如 `v3.2.0`）；正式规范语义变更须先做跨工程影响评估、迁移策略与审批，并依据版本规则决定是否签发补丁版本，严禁为让下游测试变绿而弱化标准。
+- **状态严格分层**：严格区分 `RELEASED`、`CANDIDATE`/`Draft` 与历史废弃标准；严禁伪造 `AI_APPROVED`、`OWNER_APPROVED`、`HUMAN_ACCEPTED` 或 `OVERALL=PASS`。
+- **`PERSONAL_LOCAL` 个人日常模式（`STD-032 §1.3`）**：日常收口优先使用本地校验与远端备份，不引入自托管 Runner、付费资源或无意义的跨仓重刷。
+- **禁止依旧路径恢复写权限**：禁止根据旧模板、物理目录、`AIKB_VAULT_*` 或 `aikb-vault://` 恢复 AI-KB 共享运维写权限，禁止恢复 `18317`/`18318` Cloud CPA SSH 隧道。
+
+## 4. 核心校验入口
+
+```powershell
+python tools/validate-schemas.py
+python tools/validate-documentation-collection.py --project-root . --schema schemas/documentation-metadata.schema.json --check-templates
+python tools/generate_engineering_baseline.py --project-root . --verify-only
+python tools/standards_sync/cli.py verify-lock --project-root .
+python tools/validate_test_coverage.py templates/test-coverage-verification.template.json
+python -m unittest discover -s tests -v
+```

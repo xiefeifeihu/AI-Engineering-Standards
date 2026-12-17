@@ -426,6 +426,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         for rel in (
             "AGENTS.md",
             "CLAUDE.md",
+            "GEMINI.md",
             "docs/Standards消费端接入与工具使用协议.md",
             "templates/VIBE-CODING-TASK-PREAMBLE.md",
         ):
