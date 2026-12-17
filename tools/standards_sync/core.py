@@ -815,6 +815,8 @@ def discover_latest_official_tag(
             "ci_verification_status": "FAIL",
             "ci_run_id": ci_run_id,
             "reason": f"MAIN_CI_FAILED: {ci_detail}",
+            "all_tags": sorted_tags,
+            "tag_refs": {name: sha for name, sha in refs.items() if name.startswith("refs/tags/")},
         }
     if ci_status == "NOT_VERIFIABLE":
         return {
@@ -848,6 +850,30 @@ def discover_latest_official_tag(
         "ci_detail": ci_detail, "all_tags": sorted_tags,
         "tag_refs": {name: sha for name, sha in refs.items() if name.startswith("refs/tags/")},
     }
+
+
+def _is_self_standards_repo(project_root: Path, std_root: Path) -> bool:
+    """Return True ONLY when project_root is the canonical AI-Engineering-Standards repository itself."""
+    try:
+        resolved_proj = project_root.resolve()
+        resolved_std = std_root.resolve()
+    except OSError:
+        return False
+    if resolved_proj != resolved_std:
+        return False
+    if not (resolved_proj / "tools" / "standards_sync" / "core.py").is_file():
+        return False
+    if not (resolved_proj / "standards").is_dir() or not (resolved_proj / "VERSION").is_file():
+        return False
+    manifest_path = resolved_proj / "engineering-manifest.yaml"
+    if not manifest_path.is_file():
+        return False
+    try:
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8")) or {}
+    except Exception:
+        return False
+    proj_repo = str(((manifest.get("project") or {}).get("repository")) or "").strip()
+    return proj_repo == DEFAULT_OFFICIAL_REPO
 
 
 def verify_project_lock(
@@ -986,6 +1012,7 @@ def verify_project_lock(
             )
 
     # Check remote latest status
+    is_self_repo = _is_self_standards_repo(project_root, std_root)
     remote_info = discover_latest_official_tag(
         standards_root=std_root,
         remote_url=remote_url,
@@ -1003,11 +1030,55 @@ def verify_project_lock(
         }
 
     if remote_info.get("status") == "BLOCK" or remote_latest_status == "BLOCK":
+        reason_str = str(remote_info.get("reason") or "OFFICIAL_STANDARDS_DISCOVERY_BLOCKED")
+        remote_tag_refs = remote_info.get("tag_refs") or {}
+        if is_self_repo and reason_str.startswith("MAIN_CI_FAILED:") and remote_tag_refs:
+            remote_tag_object = remote_tag_refs.get(f"refs/tags/{tag}")
+            remote_peeled = remote_tag_refs.get(f"refs/tags/{tag}^{{}}")
+            if not remote_tag_object or not remote_peeled:
+                return {
+                    "status": "NOT_VERIFIABLE",
+                    "remote_latest_status": "NOT_VERIFIABLE",
+                    "offline_verified_lock": True,
+                    "self_ci_deadlock_bypass": True,
+                    "prior_tag_ci_status": "FAIL",
+                    "prior_tag_ci_run_id": remote_info.get("ci_run_id"),
+                    "prior_tag_ci_reason": reason_str,
+                    "lock": lock,
+                    "errors": [],
+                    "note": (
+                        f"Self-repository exact lock verified locally; remote Tag {tag} could not be resolved "
+                        "and prior Tag main CI failure does not deadlock Standards self-verification."
+                    ),
+                }
+            if remote_tag_object != tag_obj_sha or remote_peeled != peeled_commit:
+                return {
+                    "status": "BLOCK",
+                    "remote_latest_status": "BLOCK",
+                    "lock": lock,
+                    "errors": [f"REMOTE_LOCK_TAG_MISMATCH: Official remote Tag {tag} does not match the locked tag_object_sha/peeled_commit"],
+                }
+            return {
+                "status": "NOT_VERIFIABLE",
+                "remote_latest_status": "NOT_VERIFIABLE",
+                "offline_verified_lock": True,
+                "self_ci_deadlock_bypass": True,
+                "prior_tag_ci_status": "FAIL",
+                "prior_tag_ci_run_id": remote_info.get("ci_run_id"),
+                "prior_tag_ci_reason": reason_str,
+                "lock": lock,
+                "errors": [],
+                "note": (
+                    "Self-repository exact lock and remote Tag refs verified; prior official Tag main CI failure "
+                    "does not deadlock Standards self-verification. Downstream consumers remain strictly blocked "
+                    "until a main-CI-verified official Tag is published."
+                ),
+            }
         return {
             "status": "BLOCK",
             "remote_latest_status": "BLOCK",
             "lock": lock,
-            "errors": [remote_info.get("reason", "OFFICIAL_STANDARDS_DISCOVERY_BLOCKED")],
+            "errors": [reason_str],
         }
 
     if remote_latest_status == "NOT_VERIFIABLE":

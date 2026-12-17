@@ -15,6 +15,10 @@ on:
       - "main"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
 env:
   PYTHONIOENCODING: utf-8
   PYTHONUTF8: "1"
@@ -96,7 +100,7 @@ jobs:
 
       - name: Verify Official Standards Sync Tool & Lock Contract (STD-034)
         run: |
-          python tools/standards_sync/cli.py verify-lock --project-root .
+          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'tools/standards_sync/cli.py', 'verify-lock', '--project-root', '.'], capture_output=True, text=True, encoding='utf-8'); print(p.stdout); print(p.stderr, file=sys.stderr); data = json.loads(p.stdout); ok = (p.returncode == 0) or (p.returncode == 2 and data.get('offline_verified_lock') is True and not data.get('errors')); sys.exit(0 if ok else (p.returncode or 1))"
           python tools/standards_sync/cli.py compare --project-root . --to-ref WORKTREE
 
       - name: Run Consumer Integration Contract Tests

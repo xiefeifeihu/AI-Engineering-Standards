@@ -2394,6 +2394,80 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         self.assertEqual(result.get("remote_latest_status"), "NOT_VERIFIABLE")
         self.assertTrue(result.get("offline_verified_lock"))
 
+    def test_c2c_self_repo_prior_tag_ci_failure_does_not_deadlock_while_consumer_still_blocks(self) -> None:
+        """Self-repo verify_project_lock recovers to NOT_VERIFIABLE (offline_verified_lock=True) when a
+        prior official tag failed main CI, while downstream consumers MUST still BLOCK with MAIN_CI_FAILED
+        and self-repo MUST still BLOCK on remote tag drift."""
+        with patch(
+            "tools.standards_sync.core.check_remote_main_ci",
+            return_value=("FAIL", 50013482281, "Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'"),
+        ):
+            # 1. Self-repo avoids circular main CI deadlock when local+remote lock/tags match
+            self_res = verify_project_lock(
+                project_root=ROOT,
+                standards_root=ROOT,
+                remote_url=str(ROOT),
+            )
+            self.assertEqual(self_res["status"], "NOT_VERIFIABLE", self_res)
+            self.assertEqual(self_res["remote_latest_status"], "NOT_VERIFIABLE")
+            self.assertTrue(self_res.get("offline_verified_lock"))
+            self.assertTrue(self_res.get("self_ci_deadlock_bypass"))
+            self.assertEqual(self_res.get("prior_tag_ci_status"), "FAIL")
+            self.assertEqual(self_res.get("errors"), [])
+
+            # 2. Downstream consumer repo MUST STILL BLOCK strictly on MAIN_CI_FAILED
+            with tempfile.TemporaryDirectory() as tmp:
+                dst = Path(tmp)
+                _copy_minimal_valid_project(dst)
+                # Copy real lock + manifest referencing canonical locked tag so local checks pass
+                shutil.copy2(ROOT / "standards.lock.json", dst / "standards.lock.json")
+                shutil.copy2(ROOT / "engineering-manifest.yaml", dst / "engineering-manifest.yaml")
+                manifest_txt = (dst / "engineering-manifest.yaml").read_text(encoding="utf-8")
+                manifest_txt = manifest_txt.replace(
+                    'repository: "xiefeifeihu/AI-Engineering-Standards"',
+                    'repository: "xiefeifeihu/AI-KB"',
+                )
+                # Restore standards.repository back to canonical
+                manifest_txt = manifest_txt.replace(
+                    'standards:\n  repository: "xiefeifeihu/AI-KB"',
+                    'standards:\n  repository: "xiefeifeihu/AI-Engineering-Standards"',
+                )
+                (dst / "engineering-manifest.yaml").write_text(manifest_txt, encoding="utf-8")
+                cons_res = verify_project_lock(
+                    project_root=dst,
+                    standards_root=ROOT,
+                    remote_url=str(ROOT),
+                )
+                self.assertEqual(cons_res["status"], "BLOCK", cons_res)
+                self.assertTrue(
+                    any("MAIN_CI_FAILED" in e for e in cons_res.get("errors", [])),
+                    f"Consumer must still block with MAIN_CI_FAILED, got: {cons_res}",
+                )
+
+            # 3. Self-repo MUST STILL BLOCK if remote tag refs drift from locked quad
+            with patch(
+                "tools.standards_sync.core.discover_latest_official_tag",
+                return_value={
+                    "status": "BLOCK",
+                    "ci_run_id": 50013482281,
+                    "reason": "MAIN_CI_FAILED: Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'",
+                    "tag_refs": {
+                        f"refs/tags/{json.loads((ROOT / 'standards.lock.json').read_text(encoding='utf-8'))['tag']}": "0" * 40,
+                        f"refs/tags/{json.loads((ROOT / 'standards.lock.json').read_text(encoding='utf-8'))['tag']}^{{}}": "1" * 40,
+                    },
+                },
+            ):
+                drift_res = verify_project_lock(
+                    project_root=ROOT,
+                    standards_root=ROOT,
+                    remote_url=str(ROOT),
+                )
+                self.assertEqual(drift_res["status"], "BLOCK", drift_res)
+                self.assertTrue(
+                    any("REMOTE_LOCK_TAG_MISMATCH" in e for e in drift_res.get("errors", [])),
+                    f"Expected REMOTE_LOCK_TAG_MISMATCH, got: {drift_res}",
+                )
+
     def test_c3_version_file_consistency_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)
