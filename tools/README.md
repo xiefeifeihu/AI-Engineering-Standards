@@ -17,6 +17,8 @@
 | `verify_consumer_ci_gate()` | 通过 GitHub Actions API 与原始执行报告核验消费端 CI Job 真实执行结果（防虚假通过与跳过） | 只读核验 |
 | `validate_test_coverage.py` | 测试覆盖与证据契约校验 | 只读 |
 | `validate_two_stage_release.py` | 两阶段发布证据契约校验 | 只读 |
+| `validate_shared_infra_cutover.py` | `STD-002 v2.0.0` 共享基础设施切换三层校验（根 Schema、`#/$defs/effective_gate`、受控目录实体证据、追加式 M5 补充与 `18317`/`18318` 端口分类） | 只读 |
+| `check-shared-inference.py` | 共享推理端点合规探测及 `18317`/`18318` 监听进程/命令行/回环转发目标严格分类 | 只读 |
 | `cleanup_audit.py` | 工作区与制品清理审计 | 只读审计；不得绕过人工授权删除数据 |
 
 ## 安装依赖

@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import copy
+import hashlib
+import importlib.util
 import json
+import os
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -169,16 +173,16 @@ def _make_effective_payload() -> dict:
             "tests_passed": 10,
             "tests_failed": 0,
             "tests_skipped": 0,
-            "evidence_ref": ".artifacts/acceptance/Std-030/decoupling-t01-t10.json",
+            "evidence_ref": "evidence/std-030/m5/decoupling-t01-t10.json",
         },
         "legacy_aikb_ops_writers_stopped": True,
         "vault_standalone_handover_verified": True,
         "no_hub_plaintext_credential_mount_verified": True,
         "cloud_cpa_direct_https_verified": True,
         "component_smoke_evidence": {
-            "cpa": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-cpa.log"},
-            "ollama": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-ollama.log"},
-            "vault": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-vault.log"},
+            "cpa": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-cpa.json"},
+            "ollama": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-ollama.json"},
+            "vault": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-vault.json"},
         },
     }
     return payload
@@ -634,6 +638,521 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertEqual(lock["tag"], "v3.2.0")
         self.assertEqual(lock["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
         self.assertEqual(lock["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
+
+    def _load_check_shared_inference(self):
+        spec = importlib.util.spec_from_file_location(
+            "check_shared_inference_f02", ROOT / "tools" / "check-shared-inference.py"
+        )
+        mod = importlib.util.module_from_spec(spec)
+        assert spec.loader is not None
+        spec.loader.exec_module(mod)
+        return mod
+
+    def _write_synthetic_cutover_fixture(
+        self,
+        evidence_root: Path,
+        *,
+        shared_bundle: bool = False,
+        include_supplement: bool = False,
+    ) -> tuple[dict, dict[str, str], dict | None, Path | None]:
+        base = evidence_root / "evidence" / "std-030" / "m5"
+        base.mkdir(parents=True, exist_ok=True)
+        decoupling_data = {
+            "suite_id": "shared-infra-decoupling-t01-t10",
+            "executed_at": "2026-12-17T03:00:00Z",
+            "result": "PASS",
+            "cases": [
+                {
+                    "case_id": f"T{i:02d}",
+                    "test_id": f"std030-decoupling-case-t{i:02d}",
+                    "executed_at": "2026-12-17T03:00:00Z",
+                    "result": "PASS",
+                }
+                for i in range(1, 11)
+            ],
+        }
+        dec_path = base / "decoupling-t01-t10.json"
+        dec_path.write_text(json.dumps(decoupling_data, indent=2), encoding="utf-8")
+
+        def _sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        digests: dict[str, str] = {
+            "evidence/std-030/m5/decoupling-t01-t10.json": _sha(dec_path),
+        }
+        snapshot = _make_effective_payload()
+
+        if shared_bundle:
+            bundle_data = {
+                "bundle_id": "std030-m5-smoke-bundle-001",
+                "records": {
+                    "cpa": {
+                        "component": "cpa",
+                        "test_id": "smoke-cpa-001",
+                        "executed_at": "2026-12-17T03:01:00Z",
+                        "result": "PASS",
+                    },
+                    "ollama": {
+                        "component": "ollama",
+                        "test_id": "smoke-ollama-001",
+                        "executed_at": "2026-12-17T03:02:00Z",
+                        "result": "PASS",
+                    },
+                    "vault": {
+                        "component": "vault",
+                        "test_id": "smoke-vault-001",
+                        "executed_at": "2026-12-17T03:03:00Z",
+                        "result": "PASS",
+                    },
+                },
+            }
+            bundle_path = base / "smoke-bundle.json"
+            bundle_path.write_text(json.dumps(bundle_data, indent=2), encoding="utf-8")
+            digests["evidence/std-030/m5/smoke-bundle.json"] = _sha(bundle_path)
+            snapshot["transition_criteria"]["component_smoke_evidence"] = {
+                "cpa": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#cpa"},
+                "ollama": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#ollama"},
+                "vault": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#vault"},
+            }
+        else:
+            for comp, ts in (
+                ("cpa", "2026-12-17T03:01:00Z"),
+                ("ollama", "2026-12-17T03:02:00Z"),
+                ("vault", "2026-12-17T03:03:00Z"),
+            ):
+                p = base / f"smoke-{comp}.json"
+                p.write_text(
+                    json.dumps(
+                        {
+                            "component": comp,
+                            "test_id": f"smoke-{comp}-001",
+                            "executed_at": ts,
+                            "result": "PASS",
+                        },
+                        indent=2,
+                    ),
+                    encoding="utf-8",
+                )
+                digests[f"evidence/std-030/m5/smoke-{comp}.json"] = _sha(p)
+
+        supplement = None
+        orig_m5_path = None
+        if include_supplement:
+            # Original M5 historical snapshot without component_smoke_evidence (immutable, passes root schema)
+            orig_m5 = _make_effective_payload()
+            del orig_m5["transition_criteria"]["component_smoke_evidence"]
+            orig_m5["transition_criteria"]["decoupling_tests"]["evidence_ref"] = ".artifacts/acceptance/Std-030/legacy.json"
+            orig_m5_path = base / "original-m5-record.json"
+            orig_m5_path.write_text(json.dumps(orig_m5, indent=2), encoding="utf-8")
+            canonical_snap = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            supplement = {
+                "record_type": "M5_APPEND_ONLY_SUPPLEMENT",
+                "original_m5_ref": "evidence/std-030/m5/original-m5-record.json",
+                "original_m5_sha256": _sha(orig_m5_path),
+                "original_m5_immutable": True,
+                "retroactive_backfill_claimed": False,
+                "reverified_at": "2026-12-17T03:05:00Z",
+                "code_identity": {
+                    "repository": "xiefeifeihu/AI-Engineering-Standards",
+                    "commit_sha": "79b89ee9b76913d46cda1b255003aa28a5aa41cc",
+                },
+                "owner_approval_traceability": {
+                    "original_approval_ref": "evidence/std-030/m5/original-m5-record.json#owner_approvals",
+                    "auto_generated": False,
+                },
+                "verification_snapshot_sha256": hashlib.sha256(canonical_snap).hexdigest(),
+                "evidence_sha256": dict(digests),
+            }
+
+        return snapshot, digests, supplement, orig_m5_path
+
+    def test_f01_strict_gate_rejects_whitespace_ephemeral_and_traversal_refs_while_preserving_root_compat(self) -> None:
+        validator = jsonschema.validators.validator_for(self.schema)(self.schema)
+        gate = validator.evolve(schema={"$ref": "#/$defs/effective_gate"})
+
+        # Exact reviewer repro #1: three spaces for cpa/ollama/vault evidence_ref MUST fail effective_gate
+        spaces_payload = _make_effective_payload()
+        for comp in ("cpa", "ollama", "vault"):
+            spaces_payload["transition_criteria"]["component_smoke_evidence"][comp]["evidence_ref"] = "   "
+        self.assertFalse(gate.is_valid(spaces_payload))
+
+        # Exact reviewer repro #2: ephemeral .artifacts/tmp.json MUST fail effective_gate,
+        # while remaining readable by historical root schema
+        ephemeral_payload = _make_effective_payload()
+        for comp in ("cpa", "ollama", "vault"):
+            ephemeral_payload["transition_criteria"]["component_smoke_evidence"][comp]["evidence_ref"] = ".artifacts/tmp.json"
+        validator.validate(ephemeral_payload)  # Historical root schema compatibility preserved
+        self.assertFalse(gate.is_valid(ephemeral_payload))
+
+        # Additional invalid durable_evidence_ref cases on both component_smoke_evidence and decoupling_tests
+        bad_refs = (
+            "",
+            "   ",
+            "\t\n ",
+            ".artifacts/acceptance/Std-030/decoupling-t01-t10.json",
+            "sub/.artifacts/out.json",
+            "../outside/smoke.json",
+            "evidence/../outside/smoke.json",
+            "/abs/path/smoke.json",
+            "C:\\Windows\\win.ini",
+            "evidence/smoke.json ",
+            " evidence/smoke.json",
+        )
+        for bad_ref in bad_refs:
+            with self.subTest(smoke_bad_ref=bad_ref):
+                p = _make_effective_payload()
+                p["transition_criteria"]["component_smoke_evidence"]["cpa"]["evidence_ref"] = bad_ref
+                self.assertFalse(gate.is_valid(p))
+            with self.subTest(decoupling_bad_ref=bad_ref):
+                p2 = _make_effective_payload()
+                p2["transition_criteria"]["decoupling_tests"]["evidence_ref"] = bad_ref
+                self.assertFalse(gate.is_valid(p2))
+
+    def test_f01_physical_evidence_validator_separates_schema_and_physical_checks(self) -> None:
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence_root = Path(tmp) / "controlled_evidence"
+            snapshot, digests, _, _ = self._write_synthetic_cutover_fixture(evidence_root, shared_bundle=False)
+
+            # Without evidence_root: schema+strict PASS, physical NOT_RUN, overall NOT certified
+            schema_only = validate_cutover_evidence(snapshot=snapshot)
+            self.assertEqual(schema_only["root_schema_status"], "PASS")
+            self.assertEqual(schema_only["strict_gate_status"], "PASS")
+            self.assertEqual(schema_only["physical_evidence_status"], "NOT_RUN")
+            self.assertFalse(schema_only["overall_cutover_certified"])
+
+            # With full controlled evidence + matching SHA-256 + valid bridge listener: all PASS
+            full_ok = validate_cutover_evidence(
+                snapshot=snapshot,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                listener_observations=[
+                    {
+                        "port": 18318,
+                        "process_name": "python.exe",
+                        "cmdline": "python D:\\Projects\\AI-Engineering-Hub\\scripts\\docker-inference-gateway.py --listen 18318",
+                        "forwarding_target": "127.0.0.1:18117",
+                        "is_ssh_tunnel": False,
+                    }
+                ],
+            )
+            self.assertEqual(full_ok["root_schema_status"], "PASS")
+            self.assertEqual(full_ok["strict_gate_status"], "PASS")
+            self.assertEqual(full_ok["physical_evidence_status"], "PASS")
+            self.assertEqual(full_ok["listener_classification_status"], "PASS")
+            self.assertTrue(full_ok["overall_cutover_certified"])
+
+            # Single controlled bundle with distinct per-component `#cpa/#ollama/#vault` locators is ALLOWED
+            evidence_root_bundle = Path(tmp) / "controlled_bundle"
+            snap_b, digests_b, _, _ = self._write_synthetic_cutover_fixture(evidence_root_bundle, shared_bundle=True)
+            bundle_ok = validate_cutover_evidence(
+                snapshot=snap_b,
+                evidence_root=evidence_root_bundle,
+                evidence_digests=digests_b,
+            )
+            self.assertTrue(bundle_ok["overall_cutover_certified"], bundle_ok["physical_evidence_errors"])
+
+            # Same unpartitioned file/result reused to spoof all three components MUST FAIL
+            spoof_same = copy.deepcopy(snapshot)
+            spoof_same["transition_criteria"]["component_smoke_evidence"]["ollama"]["evidence_ref"] = (
+                "evidence/std-030/m5/smoke-cpa.json"
+            )
+            spoof_res = validate_cutover_evidence(
+                snapshot=spoof_same,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+            )
+            self.assertEqual(spoof_res["strict_gate_status"], "PASS")
+            self.assertEqual(spoof_res["physical_evidence_status"], "FAIL")
+            self.assertFalse(spoof_res["overall_cutover_certified"])
+            self.assertTrue(any("DUPLICATE_UNPARTITIONED" in e or "COMPONENT_MISMATCH" in e for e in spoof_res["physical_evidence_errors"]))
+
+            # SHA-256 mismatch MUST FAIL physical verification
+            bad_digests = dict(digests)
+            bad_digests["evidence/std-030/m5/smoke-vault.json"] = "0" * 64
+            sha_fail = validate_cutover_evidence(
+                snapshot=snapshot,
+                evidence_root=evidence_root,
+                evidence_digests=bad_digests,
+            )
+            self.assertEqual(sha_fail["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("SHA256_MISMATCH" in e for e in sha_fail["physical_evidence_errors"]))
+
+            # Missing evidence file MUST FAIL physical verification
+            (evidence_root / "evidence" / "std-030" / "m5" / "smoke-ollama.json").unlink()
+            missing_fail = validate_cutover_evidence(
+                snapshot=snapshot,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+            )
+            self.assertEqual(missing_fail["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("EVIDENCE_FILE_NOT_FOUND" in e for e in missing_fail["physical_evidence_errors"]))
+
+            # Ephemeral .artifacts evidence_root MUST FAIL even if relative refs look clean
+            ephemeral_root = Path(tmp) / ".artifacts" / "ephemeral_ev"
+            snap_e, digests_e, _, _ = self._write_synthetic_cutover_fixture(ephemeral_root, shared_bundle=False)
+            eph_fail = validate_cutover_evidence(
+                snapshot=snap_e,
+                evidence_root=ephemeral_root,
+                evidence_digests=digests_e,
+            )
+            self.assertEqual(eph_fail["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("EPHEMERAL_ARTIFACTS" in e for e in eph_fail["physical_evidence_errors"]))
+
+    def test_f01_symlink_escape_rejected_when_supported(self) -> None:
+        from tools.validate_shared_infra_cutover import resolve_controlled_evidence_path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "controlled_root"
+            outside = Path(tmp) / "outside_secret.json"
+            root.mkdir(parents=True)
+            outside.write_text('{"component":"cpa","test_id":"x","executed_at":"2026-12-17T03:00:00Z","result":"PASS"}', encoding="utf-8")
+            link_path = root / "escape.json"
+            try:
+                os.symlink(outside, link_path)
+            except (OSError, NotImplementedError):
+                # Windows without SeCreateSymbolicLinkPrivilege: test path traversal escape instead
+                ok_trav, _, _, reason_trav = resolve_controlled_evidence_path(root, "../outside_secret.json")
+                self.assertFalse(ok_trav)
+                self.assertIn("TRAVERSAL", reason_trav)
+                return
+
+            ok_link, _, _, reason_link = resolve_controlled_evidence_path(root, "escape.json")
+            self.assertFalse(ok_link)
+            self.assertIn("SYMLINK", reason_link)
+
+    def test_f02_port_18317_18318_strict_classification_and_cutover_integration(self) -> None:
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        mod = self._load_check_shared_inference()
+
+        # 1. Exact reviewer repro #1: invalid port in forwarding_target MUST NOT be VERIFIED_DOCKER_BRIDGE
+        cls_bad_target, _ = mod.classify_port_18318_binding(
+            port=18318,
+            process_name="python",
+            cmdline="python docker-inference-gateway.py",
+            forwarding_target="127.0.0.1:invalid",
+            is_ssh_tunnel=False,
+        )
+        self.assertEqual(cls_bad_target, "UNVERIFIED_SOURCE")
+
+        # 2. Exact reviewer repro #2: port=18317, is_ssh_tunnel=False MUST NOT claim FORBIDDEN_LEGACY_SSH_TUNNEL
+        cls_18317_unconfirmed, _ = mod.classify_port_18318_binding(
+            port=18317,
+            process_name=None,
+            cmdline=None,
+            forwarding_target=None,
+            is_ssh_tunnel=False,
+        )
+        self.assertNotEqual(cls_18317_unconfirmed, "FORBIDDEN_LEGACY_SSH_TUNNEL")
+        self.assertEqual(cls_18317_unconfirmed, "UNVERIFIED_SOURCE")
+
+        # 3. 18317 non-SSH known process -> FORBIDDEN_RESERVED_LEGACY_PORT (never falsely claims SSH tunnel)
+        cls_18317_non_ssh, _ = mod.classify_port_18318_binding(
+            port=18317,
+            process_name="node.exe",
+            cmdline="node dev-server.js --port 18317",
+            forwarding_target="127.0.0.1:3000",
+            is_ssh_tunnel=False,
+        )
+        self.assertEqual(cls_18317_non_ssh, "FORBIDDEN_RESERVED_LEGACY_PORT")
+
+        # 4. Confirmed 18317 and 18318 SSH tunnels -> FORBIDDEN_LEGACY_SSH_TUNNEL
+        for p in (18317, 18318):
+            with self.subTest(confirmed_ssh_port=p):
+                cls_ssh, _ = mod.classify_port_18318_binding(
+                    port=p,
+                    process_name="ssh.exe",
+                    cmdline=f"ssh -N -L {p}:127.0.0.1:8317 user@remote",
+                    forwarding_target="remote:8317",
+                    is_ssh_tunnel=True,
+                )
+                self.assertEqual(cls_ssh, "FORBIDDEN_LEGACY_SSH_TUNNEL")
+
+        # 5. Valid docker-inference-gateway.py bridges (both local CPA 18117 and Ollama 11434)
+        for tgt in ("127.0.0.1:18117", "http://127.0.0.1:11434", "[::1]:18117", "localhost:11434"):
+            with self.subTest(valid_target=tgt):
+                cls_ok, _ = mod.classify_port_18318_binding(
+                    port=18318,
+                    process_name="python3.12",
+                    cmdline="python3.12 -u /opt/hub/docker-inference-gateway.py --listen 18318",
+                    forwarding_target=tgt,
+                    is_ssh_tunnel=False,
+                )
+                self.assertEqual(cls_ok, "VERIFIED_DOCKER_BRIDGE")
+
+        # 6. Disguised script names, flags, unknown processes, and contradictory evidence MUST be UNVERIFIED_SOURCE
+        disguised_cases = [
+            ("substring_script", "python.exe", "python evil-docker-inference-gateway.py", "127.0.0.1:18117", False),
+            ("arg_only_script", "python.exe", "python proxy.py --note docker-inference-gateway.py", "127.0.0.1:18117", False),
+            ("inline_dash_c", "python.exe", "python -c 'print(\"docker-inference-gateway.py\")'", "127.0.0.1:18117", False),
+            ("mismatched_listen_port", "python.exe", "python docker-inference-gateway.py --listen 18317", "127.0.0.1:18117", False),
+            ("non_python_proc", "nginx.exe", "python docker-inference-gateway.py", "127.0.0.1:18117", False),
+            ("unknown_proc_target", "mystery.exe", "mystery.exe --run", "127.0.0.1:18117", False),
+            ("contradictory_ssh_flag", "ssh.exe", "ssh -L 18318:127.0.0.1:8317 vps", "127.0.0.1:18117", False),
+            ("missing_ssh_flag", "python.exe", "python docker-inference-gateway.py", "127.0.0.1:18117", None),
+        ]
+        for label, proc, cmd, tgt, ssh_flag in disguised_cases:
+            with self.subTest(disguised=label):
+                cls_d, _ = mod.classify_port_18318_binding(
+                    port=18318,
+                    process_name=proc,
+                    cmdline=cmd,
+                    forwarding_target=tgt,
+                    is_ssh_tunnel=ssh_flag,
+                )
+                self.assertEqual(cls_d, "UNVERIFIED_SOURCE")
+
+        # 7. Invalid ports: non-numeric, empty, 0, 65536, negative, bool
+        for bad_port in ("abc", "", "   ", 0, -1, 65536, "65536", "0", True):
+            with self.subTest(bad_listener_port=bad_port):
+                cls_bp, _ = mod.classify_port_18318_binding(
+                    port=bad_port,
+                    process_name="python",
+                    cmdline="python docker-inference-gateway.py",
+                    forwarding_target="127.0.0.1:18117",
+                    is_ssh_tunnel=False,
+                )
+                self.assertEqual(cls_bp, "UNVERIFIED_SOURCE")
+
+        # 8. Invalid / non-loopback / out-of-range / Cloud CPA forwarding targets
+        for bad_target in (
+            "127.0.0.1:",
+            "127.0.0.1:0",
+            "127.0.0.1:65536",
+            "127.0.0.1:invalid",
+            "127.0.0.1:9999",
+            "0.0.0.0:18117",
+            "192.168.1.10:18117",
+            "10.0.0.5:11434",
+            "https://cpa.in.ecarx.eu.org/v1",
+            "http://cpa.in.ecarx.eu.org:443",
+            "http://127.0.0.1:18317",
+            "http://127.0.0.1:18318",
+            "ssh://127.0.0.1:18117",
+            "127.0.0.1:18117/extra/path",
+            "user@127.0.0.1:18117",
+        ):
+            with self.subTest(bad_target=bad_target):
+                cls_bt, _ = mod.classify_port_18318_binding(
+                    port=18318,
+                    process_name="python.exe",
+                    cmdline="python docker-inference-gateway.py",
+                    forwarding_target=bad_target,
+                    is_ssh_tunnel=False,
+                )
+                self.assertEqual(cls_bt, "UNVERIFIED_SOURCE")
+
+        # 9. Existing valid endpoints regression (official Cloud CPA + non-legacy ports)
+        self.assertTrue(mod.validate_cloud_cpa_endpoint("https://cpa.in.ecarx.eu.org/v1")[0])
+        self.assertFalse(mod.validate_cloud_cpa_endpoint("http://127.0.0.1:18318/v1")[0])
+        self.assertEqual(
+            mod.classify_port_18318_binding(
+                port=18117,
+                process_name="cpa.exe",
+                cmdline="cpa.exe",
+                forwarding_target="127.0.0.1:18117",
+                is_ssh_tunnel=False,
+            )[0],
+            "NOT_APPLICABLE",
+        )
+
+        # 10. Verify cutover validator calls classify_port_18318_binding and blocks on unverified 18318 listener
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence_root = Path(tmp) / "controlled"
+            snap, digests, _, _ = self._write_synthetic_cutover_fixture(evidence_root)
+            blocked = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                listener_observations=[
+                    {
+                        "port": 18318,
+                        "process_name": "python",
+                        "cmdline": "python docker-inference-gateway.py",
+                        "forwarding_target": "127.0.0.1:invalid",
+                        "is_ssh_tunnel": False,
+                    }
+                ],
+            )
+            self.assertEqual(blocked["listener_classification_status"], "FAIL")
+            self.assertFalse(blocked["overall_cutover_certified"])
+
+    def test_m5_append_only_supplement_contract_positive_and_negative(self) -> None:
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        with tempfile.TemporaryDirectory() as tmp:
+            evidence_root = Path(tmp) / "controlled_m5"
+            snap, digests, supplement, orig_m5_path = self._write_synthetic_cutover_fixture(
+                evidence_root, shared_bundle=True, include_supplement=True
+            )
+            assert supplement is not None and orig_m5_path is not None
+
+            # Positive: original M5 remains untouched/immutable, supplement links original SHA-256 + verification snapshot
+            res_ok = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                supplement_record=supplement,
+                original_m5_path=orig_m5_path,
+            )
+            self.assertEqual(res_ok["root_schema_status"], "PASS")
+            self.assertEqual(res_ok["strict_gate_status"], "PASS")
+            self.assertEqual(res_ok["physical_evidence_status"], "PASS")
+            self.assertTrue(res_ok["overall_cutover_certified"], res_ok["physical_evidence_errors"])
+
+            # Negative 1: tampered original M5 SHA-256 MUST fail
+            bad_sha_supp = copy.deepcopy(supplement)
+            bad_sha_supp["original_m5_sha256"] = "f" * 64
+            res_bad_sha = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                supplement_record=bad_sha_supp,
+                original_m5_path=orig_m5_path,
+            )
+            self.assertEqual(res_bad_sha["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("M5_ORIGINAL_SHA256_MISMATCH" in e for e in res_bad_sha["physical_evidence_errors"]))
+
+            # Negative 2: claiming retroactive historical backfill MUST fail
+            retro_supp = copy.deepcopy(supplement)
+            retro_supp["retroactive_backfill_claimed"] = True
+            res_retro = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                supplement_record=retro_supp,
+                original_m5_path=orig_m5_path,
+            )
+            self.assertEqual(res_retro["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("RETROACTIVE_BACKFILL_FORBIDDEN" in e for e in res_retro["physical_evidence_errors"]))
+
+            # Negative 3: auto-generated owner approval MUST fail
+            auto_appr_supp = copy.deepcopy(supplement)
+            auto_appr_supp["owner_approval_traceability"]["auto_generated"] = True
+            res_auto = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                supplement_record=auto_appr_supp,
+                original_m5_path=orig_m5_path,
+            )
+            self.assertEqual(res_auto["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("AUTO_GENERATED_APPROVAL_FORBIDDEN" in e for e in res_auto["physical_evidence_errors"]))
+
+            # Negative 4: non-40-char commit SHA MUST fail
+            bad_commit_supp = copy.deepcopy(supplement)
+            bad_commit_supp["code_identity"]["commit_sha"] = "HEAD"
+            res_commit = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=evidence_root,
+                evidence_digests=digests,
+                supplement_record=bad_commit_supp,
+                original_m5_path=orig_m5_path,
+            )
+            self.assertEqual(res_commit["physical_evidence_status"], "FAIL")
+            self.assertTrue(any("INVALID_CODE_IDENTITY" in e for e in res_commit["physical_evidence_errors"]))
 
 
 if __name__ == "__main__":

@@ -385,7 +385,7 @@ engineering_governance:
 
 
 ### 10.5 机器证据关联
-验收打包前 MUST 关联源 Commit 的远端 CI 原始结论、原始本地命令/退出码/日志、实时运行身份、部署执行审计及流水线逐阶段结果。摘要不得用本地测试填充远端 CI，不得从 source 推导 live 或 build。无法获取构建身份必须报告 NOT_VERIFIABLE。跨文件身份或阶段结论矛盾 MUST 直接 FAIL；如实记录未部署 BLOCK 的开发验收包可以完整打包，但不能代表生产发布通过。最终 Tag 必须向远端取证，不得用本地候选 Tag 替代。
+验收打包前 MUST 关联源 Commit 的远端 CI 原始结论、原始本地命令/退出码/日志、实时运行身份、部署执行审计及流水线逐阶段结果。摘要不得用本地测试填充远端 CI，不得从 source 推导 live 或 build。无法获取构建身份必须报告 NOT_VERIFIABLE。跨文件身份或阶段结论矛盾 MUST 直接 FAIL；如实记录未部署 BLOCK 的开发验收包可以完整打包，但不能代表生产发布通过。最终 Tag 必须向远端取证，不得用本地候选 Tag 替代。长期里程碑验收证据须保存于受控持久化证据根目录（`.artifacts/` 仅作中间生成目录，不得作为唯一长期引用），并在原始记录保持不可变的前提下通过追加式补充记录与 SHA-256 摘要关联重验快照（参见 [`STD-002` §3.1](../00-governance/STD-002-resource-ownership.md) 与 `tools/validate_shared_infra_cutover.py`）。
 
 ### STD-032 审批配置协同 (2.6.0)
 

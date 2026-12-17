@@ -95,7 +95,25 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ## 3. `TRANSITION -> EFFECTIVE` 可度量、可机检切换门禁
 
-发布标签不触发状态切换。根 Schema 用于兼容读取历史快照。正式切换验收 **MUST** 调用同文件的 `#/$defs/effective_gate`（校验完整快照、`DECISION-M3-CPA`/`DECISION-M3-OLLAMA`/`DECISION-M4-VAULT` 子项批准及 `component_smoke_evidence` 的 `cpa`/`ollama`/`vault` 独立冒烟证据），并独立核验六项门禁的原始证据。单凭根 Schema 结构验证、总项批准或条件批准均不得判定交接生效。
+发布标签不触发状态切换。根 Schema 用于兼容读取历史快照。正式切换验收 **MUST** 区分并独立报告三类结果，严禁以 Schema 结构通过替代实体证据通过：
+1. **根 Schema 兼容校验 (`root_schema_status`)**：验证快照满足 `schemas/shared-infra-ownership-transition.schema.json` 根结构（允许只读解析历史快照，含历史 `.artifacts/` 引用）。
+2. **严格生效门禁 (`strict_gate_status`)**：调用 `#/$defs/effective_gate`，强制校验完整快照、`DECISION-M3-CPA`/`DECISION-M3-OLLAMA`/`DECISION-M4-VAULT` 子项 `OWNER_APPROVED`、`decoupling_tests.evidence_ref` 与 `component_smoke_evidence`（`cpa`/`ollama`/`vault`）均满足 `#/$defs/durable_evidence_ref`（拒绝空串、纯空白、路径穿越、绝对路径与临时 `.artifacts/` 引用）。
+3. **实体证据与端口分类核验 (`physical_evidence_status` + `listener_classification_status`)**：调用官方校验器 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py)（内部调用 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `classify_port_18318_binding`）在受控持久化证据根目录下核验文件存在可读、规范化路径防穿越与防符号链接逃逸、文件 SHA-256 一致、T01–T10 逐项可追溯、CPA/Ollama/Vault 三项独立组件冒烟记录（允许同一受控包内通过 `#<record_id>` 独立定位，禁止无组件区分复用同一结果）及原始 Owner 批准可追溯性；任何本机绝对生产路径不得写死为通用标准。
+
+单凭根 Schema 结构验证、严格门禁 PASS、总项批准或条件批准均不得判定交接生效。
+
+### 3.1 M5 追加式长期证据契约 (`M5_APPEND_ONLY_SUPPLEMENT`)
+
+为在不篡改既有不可变 M5 历史记录（且不向 `additionalProperties: false` 的原始 M5 报文违规增塞新字段）的前提下完成后续补充核验，正式长期验收 **MUST** 遵循以下追加式证据契约（协同 [`STD-033`](../12-acceptance/STD-033-platform-verification-governance.md) 与 [`STD-016`](../12-acceptance/STD-016-acceptance-evidence-zip.md)）：
+
+1. **原始 M5 不可变**：原始 M5 记录一经归档保持只读不可变，严禁原地改写或向原始报文塞入未定义字段。
+2. **独立追加补充记录与重新验证快照**：允许追加独立的 `M5_APPEND_ONLY_SUPPLEMENT` 补充记录及一份新的符合 `#/$defs/effective_gate` 的重新验证快照，并在外层通过 `original_m5_sha256` 与 `verification_snapshot_sha256` 建立密码学摘要关联。
+3. **真实时间与代码身份**：新执行的测试与重验必须记录真实执行时间（`executed_at` / `reverified_at`）及实际 40 位代码提交身份（`code_identity.commit_sha`）。
+4. **禁止事后追认历史缺失**：新测试仅证明当前执行时刻的核验结果，`retroactive_backfill_claimed` **MUST** 为 `false`，严禁以新测试追认历史缺失证据。
+5. **受控持久化证据目录**：长期验收证据 **MUST** 保存在受控持久化证据根目录；`.artifacts/` 仅可作为生成中间目录，**MUST NOT** 作为长期唯一证据引用。
+6. **逐项与独立组件可追溯**：`T01`–`T10` 须逐项提供测试标识、执行时间与结果；`cpa`、`ollama`、`vault` 须具备独立可核验证据（可为独立文件或同一受控包内带 `#<record_id>` 定位符的独立组件记录）。
+7. **原始 Owner 批准可追溯**：补充记录须引用原始 Owner 批准记录且 `auto_generated: false`，严禁自动生成或伪造 Owner 批准。
+8. **三类结论独立保留**：校验输出必须独立保留 `root_schema_status`、`strict_gate_status` 与 `physical_evidence_status` 三类结果；不将生产 M5 原始资料或真实敏感数据提交到仓库。
 
 > **历史审批枚举可追溯映射规则**：主线自锁文件 `standards.lock.json` 中记录的 `DECISION-STD=APPROVED_CONDITIONAL`（`PERSONAL_LOCAL` 过渡契约条件批准）在 `TRANSITION` 快照中按原值映射为 `APPROVED_CONDITIONAL`，**MUST NOT** 静默转换为 `OWNER_APPROVED`；`EFFECTIVE` 与 `#/$defs/effective_gate` 仅接受显式 `OWNER_APPROVED`，任何 `APPROVED_CONDITIONAL`、`IN_REVIEW` 或 `PENDING` 均直接阻断切换。`v3.2.0` 标签注记不替代 `docs/DECISION-RECORD.md#D13` 文档审批或运行切换批准。
 
@@ -121,7 +139,10 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ## 4. Cloud CPA 官方入口更正与历史 SSH 隧道永久废弃
 
-仅将经进程、启动参数和转发目标核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`。经核实的 `docker-inference-gateway.py` 非 SSH Docker 桥接可使用 `18318`，不得将其设为 Cloud CPA 官方入口。仅凭端口或文件名不能判定合规，来源不明时不得放行切换。
+仅将经真实进程身份、命令行脚本参数和转发目标严格核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`（由 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `classify_port_18318_binding` 及 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py) 执行判定）：
+- **严格地址与端口解析**：转发目标必须通过严格回环地址与合法数字端口（`1..65535`）解析，且仅允许转发至已授权的本地共享推理端口（`11434` / `18117`）；禁止仅凭字符串前缀放行，拒绝非数字、空端口、`0`、`65536`、非回环地址及任何指向 Cloud CPA 官方域名的伪装目标。
+- **18317 端口策略**：`18317` 保持永久禁用/保留端口政策；仅当确认 SSH 进程或历史隧道脚本身份时返回 `FORBIDDEN_LEGACY_SSH_TUNNEL`，非 SSH 进程占用返回 `FORBIDDEN_RESERVED_LEGACY_PORT`，来源未知或证据矛盾返回 `UNVERIFIED_SOURCE`，**MUST NOT** 在未确认 SSH 身份时直接宣称发现历史 SSH 隧道。
+- **18318 端口策略**：仅当同时核实 Python 进程身份、实际执行脚本为 `docker-inference-gateway.py`（拒绝文件名子串或无关参数伪装）、无矛盾监听参数、显式 `is_ssh_tunnel=false` 且转发目标为合法本地回环共享推理端口时，方可判定为 `VERIFIED_DOCKER_BRIDGE`；不得将其设为 Cloud CPA 官方入口；来源未知、证据矛盾或无法解析时返回 `UNVERIFIED_SOURCE` 并阻断正式切换通过。
 
 > **历史错误更正说明**：`STD-002 v1.0.0` 曾将 `cpa-cloud` 登记为 `ai-kb-infra` 下的 `scripts/cpa/cloud-cpa-tunnel.cmd`（经本机 `18317` / Docker 中继 `18318` SSH 隧道转发至旧公网域名）。该登记现正式认定为历史过时错误，自本修订起彻底更正。
 
@@ -157,6 +178,8 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 ## 6. 机器契约与迁移指南引用
 
 - **机器校验 Schema**：[`schemas/shared-infra-ownership-transition.schema.json`](../../schemas/shared-infra-ownership-transition.schema.json)
+- **切换实体证据校验器**：[`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py)
+- **共享推理探测与 18317/18318 端口分类工具**：[`tools/check-shared-inference.py`](../../tools/check-shared-inference.py)
 - **基础资源实体 Schema**：[`schemas/resource.schema.json`](../../schemas/resource.schema.json)
 - **迁移实施指南（`v3.2.0`）**：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](../../docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
 - **历史隧道废弃通告**：[`deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md`](../../deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)

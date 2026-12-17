@@ -41,6 +41,12 @@ content_sha256: null
 | **`D12`** | 单 Owner 双 Commit PR Merge 审批契约 (F12) | 采用方案 C，通过 `commit_bindings` 显式解耦消费端候选 Commit 与 Standards Peeled Commit；晋升与回滚作用域严格基于 `consumer.candidate_commit` (`prefer_git=True`) 重算比对内容摘要并核验 `consumer.repository == project.repository`，严禁工作区静默旁路与单 Commit 旁路绕过；彻底废除未实现的 `SIGNED_OWNER_EVENT` 伪枚举。 | `IN_REVIEW` | `v3.0.0` |
 | <a id="D13"></a>**`D13`** (`DECISION-STD`) | 共享 AI 基础设施所有权迁移单版本双态契约 (`STD-002 v2.0.0`) | 在单一 `v3.2.0` 契约中定义 `TRANSITION`（Hub 分阶段接管与统一配额治理、AI-KB 停写并保留 `AIKB_VAULT_*`/`aikb-vault://` 只读兼容）与 `EFFECTIVE`（Hub 唯一持有 `cpa-local`/`cpa-cloud`/`ollama`/`shared-vault-owner` `127.0.0.1:8443`/配额治理，AI-KB 独占个人知识服务与 `external_ai_policy`）两态；更正 Cloud CPA 官方入口为 `https://cpa.in.ecarx.eu.org/v1` 并永久废弃 `cloud-cpa-tunnel.cmd` 与 `18317`/`18318` SSH 隧道；固化 `T01`–`T10` 切换门禁与六项迁移红线。 | `IN_REVIEW` | `v3.2.0` |
 
+## 2.1 后续候选提案登记 (`PROPOSED` / 非本轮合入阻断)
+
+| 候选编号 | 提案摘要 | 审批状态 | 范围约束 |
+| :--- | :--- | :--- | :--- |
+| **`CAND-PL-001`** | `PROPOSED`: 区分 `personal_local_direct_release_enabled` 与真实资料读取、外发授权、正式知识写入、破坏性数据迁移等独立权限边界。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅作后续候选登记；不改变现行 `STD-032` / `STD-034` 正式授权含义，不构成 Std-030 本轮合入阻断。 |
+
 ## 3. 迁移与演进关联文档
 
 - `v3.2.0` 共享 AI 基础设施所有权迁移指南参见：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](./migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)

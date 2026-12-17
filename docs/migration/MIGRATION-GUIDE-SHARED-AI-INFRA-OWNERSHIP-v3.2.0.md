@@ -61,7 +61,53 @@ content_sha256: null
 
 - **官方唯一入口**：`https://cpa.in.ecarx.eu.org/v1`（私有直连 HTTPS，`PRIVATE_DIRECT_HTTPS`）。
 - **永久废弃清单**：`scripts/cpa/cloud-cpa-tunnel.cmd`、`scripts/tunnel/cloud-cpa-tunnel.cmd`、`scripts/tunnel/cloud-cpa-tunnel.sh`、端口 `18317` / `18318` SSH 隧道及历史旧公网域名。
-- 仅将经进程、启动参数和转发目标核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`。经核实的 `docker-inference-gateway.py` 非 SSH Docker 桥接可使用 `18318`，不得将其设为 Cloud CPA 官方入口。仅凭端口或文件名不能判定合规，来源不明时不得放行切换。
+- 仅将经进程、命令行脚本参数和严格回环转发目标核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`（由 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) `classify_port_18318_binding` 与 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py) 执行判定）：
+  - `18317` 维持永久禁用/保留策略；未确认 SSH 进程或隧道脚本身份时返回 `FORBIDDEN_RESERVED_LEGACY_PORT` 或 `UNVERIFIED_SOURCE`，不得直接宣称发现历史 SSH 隧道。
+  - `18318` 仅在 Python 进程、实际执行脚本 `docker-inference-gateway.py`、显式 `is_ssh_tunnel=false` 与严格回环推理端口转发目标（`127.0.0.1:18117` / `11434` 或 `[::1]`）均核实通过时判定为 `VERIFIED_DOCKER_BRIDGE`，不得设为 Cloud CPA 官方入口；任何伪装参数、无效端口、非回环目标或证据矛盾均返回 `UNVERIFIED_SOURCE` 并阻断正式切换。
+
+---
+
+## 3.1 M5 追加式长期证据契约与最小合成示例
+
+因 `schemas/shared-infra-ownership-transition.schema.json` 根对象与关键子对象启用 `additionalProperties: false`，严禁直接修改原始 M5 归档文件或向其中塞入新字段。长期验收与补充核验必须采用“原始 M5 不可变 + 独立补充记录 + 重新验证快照”外层关联模式，并由 `tools/validate_shared_infra_cutover.py` 独立输出三类结果（`root_schema_status`、`strict_gate_status`、`physical_evidence_status`）：
+
+1. **原始 M5 保持不可变**：通过 `original_m5_sha256` 绑定原始归档摘要，不覆盖或改写生产 M5 原始文件，不将真实生产 M5 资料或敏感数据提交到仓库。
+2. **受控持久化目录**：长期证据存放于受控持久化证据根目录（由 `--evidence-root` 传入，不写死任何机器绝对路径）；`.artifacts/` 仅作为中间生成目录，严禁作为长期唯一引用。
+3. **禁止追认历史缺失**：新测试须记录真实执行时间（`executed_at` / `reverified_at`）与实际 40 位 `commit_sha`，且 `retroactive_backfill_claimed: false`。
+4. **独立可核验证据**：`T01`–`T10` 逐项可追溯；`cpa`、`ollama`、`vault` 具备独立组件记录（可为独立文件，或同一受控包内通过 `#cpa` / `#ollama` / `#vault` 独立定位，禁止无组件区分复用同一文件）。
+5. **原始 Owner 批准可追溯**：`owner_approval_traceability.auto_generated` 必须为 `false`，引用原始 Owner 批准记录。
+
+最小合成示例（脱敏，仅用于结构说明，不代表生产记录）：
+
+```json
+{
+  "record_type": "M5_APPEND_ONLY_SUPPLEMENT",
+  "original_m5_ref": "evidence/std-030/m5/original-m5-record.json",
+  "original_m5_sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "original_m5_immutable": true,
+  "retroactive_backfill_claimed": false,
+  "reverified_at": "2026-12-17T03:05:00Z",
+  "code_identity": {
+    "repository": "xiefeifeihu/AI-Engineering-Standards",
+    "commit_sha": "79b89ee9b76913d46cda1b255003aa28a5aa41cc"
+  },
+  "owner_approval_traceability": {
+    "original_approval_ref": "evidence/std-030/m5/original-m5-record.json#owner_approvals",
+    "auto_generated": false
+  },
+  "verification_snapshot_sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+  "evidence_sha256": {
+    "evidence/std-030/m5/decoupling-t01-t10.json": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "evidence/std-030/m5/smoke-bundle.json": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  }
+}
+```
+
+核验命令示例：
+
+```powershell
+python tools/validate_shared_infra_cutover.py <verification-snapshot.json> --evidence-root <controlled-root> --supplement <m5-supplement.json> --original-m5 <immutable-m5.json> --listeners-json <listeners.json> --json
+```
 
 ---
 

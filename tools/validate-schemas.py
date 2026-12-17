@@ -1678,22 +1678,52 @@ def test_samples():
             "tests_passed": 10,
             "tests_failed": 0,
             "tests_skipped": 0,
-            "evidence_ref": ".artifacts/acceptance/Std-030/decoupling-t01-t10.json"
+            "evidence_ref": "evidence/std-030/m5/decoupling-t01-t10.json"
         },
         "legacy_aikb_ops_writers_stopped": True,
         "vault_standalone_handover_verified": True,
         "no_hub_plaintext_credential_mount_verified": True,
         "cloud_cpa_direct_https_verified": True,
         "component_smoke_evidence": {
-            "cpa": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-cpa.log"},
-            "ollama": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-ollama.log"},
-            "vault": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-vault.log"}
+            "cpa": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#cpa"},
+            "ollama": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#ollama"},
+            "vault": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#vault"}
         }
     }
     jsonschema.validate(instance=sample_ownership_effective, schema=ownership_schema)
     validator = jsonschema.validators.validator_for(ownership_schema)(ownership_schema)
     effective_gate = validator.evolve(schema={"$ref": "#/$defs/effective_gate"})
     effective_gate.validate(sample_ownership_effective)
+
+    # F01 negative checks: whitespace-only and ephemeral .artifacts paths MUST fail #/$defs/effective_gate
+    for bad_label, bad_ref in (
+        ("whitespace_only", "   "),
+        ("ephemeral_artifacts", ".artifacts/tmp.json"),
+        ("path_traversal", "../escape.json"),
+        ("absolute_path", "/etc/passwd"),
+    ):
+        bad_smoke_ev = json.loads(json.dumps(sample_ownership_effective))
+        for comp in ("cpa", "ollama", "vault"):
+            bad_smoke_ev["transition_criteria"]["component_smoke_evidence"][comp]["evidence_ref"] = bad_ref
+        if effective_gate.is_valid(bad_smoke_ev):
+            raise AssertionError(f"Failed negative test: effective_gate accepted invalid smoke evidence_ref ({bad_label}: {bad_ref!r})!")
+
+        bad_dec_ev = json.loads(json.dumps(sample_ownership_effective))
+        bad_dec_ev["transition_criteria"]["decoupling_tests"]["evidence_ref"] = bad_ref
+        if effective_gate.is_valid(bad_dec_ev):
+            raise AssertionError(f"Failed negative test: effective_gate accepted invalid decoupling evidence_ref ({bad_label}: {bad_ref!r})!")
+
+    # Root schema remains backward-compatible with historical .artifacts evidence_ref snapshots
+    historical_artifacts_eff = json.loads(json.dumps(sample_ownership_effective))
+    historical_artifacts_eff["transition_criteria"]["decoupling_tests"]["evidence_ref"] = ".artifacts/acceptance/Std-030/decoupling-t01-t10.json"
+    historical_artifacts_eff["transition_criteria"]["component_smoke_evidence"] = {
+        "cpa": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-cpa.log"},
+        "ollama": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-ollama.log"},
+        "vault": {"status": "PASS", "evidence_ref": ".artifacts/acceptance/Std-030/smoke-vault.log"},
+    }
+    jsonschema.validate(instance=historical_artifacts_eff, schema=ownership_schema)
+    if effective_gate.is_valid(historical_artifacts_eff):
+        raise AssertionError("Failed negative test: historical .artifacts evidence_ref must not pass strict effective_gate!")
 
     sample_conditional_transition = json.loads(json.dumps(sample_ownership_transition))
     sample_conditional_transition["transition_criteria"]["owner_approvals"]["DECISION-STD"] = "APPROVED_CONDITIONAL"

@@ -20,9 +20,12 @@ Zero Secrets Principle:
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
+from pathlib import Path
 import re
+import shlex
 import socket
 import sys
 import time
@@ -32,6 +35,34 @@ import urllib.request
 
 OFFICIAL_CLOUD_CPA_BASE = "https://cpa.in.ecarx.eu.org/v1"
 FORBIDDEN_LEGACY_TUNNEL_PORTS = {18317, 18318}
+ALLOWED_DOCKER_BRIDGE_TARGETS = {
+    ("127.0.0.1", 11434),
+    ("127.0.0.1", 18117),
+    ("::1", 11434),
+    ("::1", 18117),
+}
+ALLOWED_PYTHON_PROCESS_NAMES = {
+    "python",
+    "python.exe",
+    "python3",
+    "python3.exe",
+    "pythonw",
+    "pythonw.exe",
+    "py",
+    "py.exe",
+}
+_PYTHON_VERSIONED_RE = re.compile(r"^python3(?:\.\d+)+(?:\.exe)?$", re.IGNORECASE)
+_SSH_PROCESS_NAMES = {
+    "ssh",
+    "ssh.exe",
+    "plink",
+    "plink.exe",
+    "autossh",
+    "autossh.exe",
+    "openssh",
+}
+_PORT_DIGITS_RE = re.compile(r"^[0-9]{1,5}$")
+_DOCKER_BRIDGE_SCRIPT_NAME = "docker-inference-gateway.py"
 
 RESOURCES = [
     {
@@ -60,12 +91,231 @@ RESOURCES = [
 ]
 
 
+def _parse_port_value(raw_port: object) -> tuple[int | None, str]:
+    """Strictly parse a TCP port number in [1, 65535]; reject booleans, non-digits, 0, and >65535."""
+    if isinstance(raw_port, bool):
+        return None, "port must be an integer, not boolean"
+    if isinstance(raw_port, int):
+        port_num = raw_port
+    elif isinstance(raw_port, str):
+        stripped = raw_port.strip()
+        if not stripped or not _PORT_DIGITS_RE.fullmatch(stripped):
+            return None, f"invalid port syntax: {raw_port!r}"
+        port_num = int(stripped)
+    else:
+        return None, f"unsupported port type: {type(raw_port).__name__}"
+    if port_num < 1 or port_num > 65535:
+        return None, f"port {port_num} out of valid range 1..65535"
+    return port_num, "OK"
+
+
+def _is_loopback_host(host: str) -> tuple[bool, str | None]:
+    """Return (is_loopback, canonical_host) using strict IP parsing (loopback IP only, no wildcard/public)."""
+    h = host.strip().lower()
+    if h == "localhost":
+        return True, "127.0.0.1"
+    try:
+        ip = ipaddress.ip_address(h)
+    except ValueError:
+        return False, None
+    if ip.is_loopback:
+        return True, str(ip)
+    return False, None
+
+
+def parse_loopback_forwarding_target(
+    forwarding_target: str | None,
+    *,
+    allowed_ports: set[int] | None = None,
+) -> tuple[bool, tuple[str, int] | None, str]:
+    """Strictly parse a Docker bridge forwarding target (`host:port` or `http://host:port[/path]`).
+
+    Rejects:
+      - empty/whitespace or invalid syntax
+      - missing, non-numeric, 0, or >65535 ports
+      - non-loopback hosts (e.g. 0.0.0.0, public IPs, external domains, Cloud CPA domain)
+      - non-http schemes (e.g. ssh://, https://)
+      - userinfo (`user@host`), query, fragment, or extra tokens
+      - ports outside the allowed local shared-inference target ports (default: 11434, 18117)
+    """
+    raw = str(forwarding_target or "").strip()
+    if not raw or any(ch.isspace() for ch in raw):
+        return False, None, "forwarding target is empty or contains whitespace"
+
+    candidate = raw
+    has_scheme = "://" in candidate
+    if has_scheme:
+        parsed = urllib.parse.urlsplit(candidate)
+        if parsed.scheme.lower() != "http":
+            return False, None, f"forwarding target scheme '{parsed.scheme}' is not allowed for local Docker bridge"
+        if parsed.username is not None or parsed.password is not None:
+            return False, None, "forwarding target must not contain userinfo"
+        if parsed.query or parsed.fragment:
+            return False, None, "forwarding target must not contain query or fragment"
+        netloc = parsed.netloc
+        path_part = parsed.path or ""
+        if path_part not in ("", "/", "/v1"):
+            return False, None, f"unexpected forwarding target path '{path_part}'"
+    else:
+        if "/" in candidate or "@" in candidate or "?" in candidate or "#" in candidate:
+            return False, None, f"malformed forwarding target '{raw}'"
+        netloc = candidate
+
+    if not netloc:
+        return False, None, "forwarding target host:port is empty"
+
+    host_str: str
+    port_str: str
+    if netloc.startswith("["):
+        close_idx = netloc.find("]")
+        if close_idx == -1 or close_idx + 2 > len(netloc) or netloc[close_idx + 1] != ":":
+            return False, None, f"malformed IPv6 forwarding target '{raw}'"
+        host_str = netloc[1:close_idx]
+        port_str = netloc[close_idx + 2 :]
+    else:
+        if netloc.count(":") != 1:
+            return False, None, f"forwarding target must specify exact host:port, got '{raw}'"
+        host_str, port_str = netloc.split(":", 1)
+
+    if not host_str or not port_str:
+        return False, None, f"forwarding target missing host or port: '{raw}'"
+
+    port_num, port_msg = _parse_port_value(port_str)
+    if port_num is None:
+        return False, None, f"forwarding target invalid port ({port_msg})"
+
+    is_lo, canonical_host = _is_loopback_host(host_str)
+    if not is_lo or canonical_host is None:
+        return False, None, f"forwarding target host '{host_str}' is not a valid loopback address"
+
+    if port_num in FORBIDDEN_LEGACY_TUNNEL_PORTS:
+        return False, None, f"forwarding target port {port_num} is in forbidden legacy tunnel range"
+
+    valid_ports = allowed_ports if allowed_ports is not None else {11434, 18117}
+    if port_num not in valid_ports:
+        return False, None, f"forwarding target port {port_num} is not an authorized local shared-inference port ({sorted(valid_ports)})"
+
+    return True, (canonical_host, port_num), "VERIFIED_LOOPBACK_TARGET"
+
+
+def _tokenize_cmdline(cmdline: str) -> list[str]:
+    """Tokenize a command line preserving Windows paths without dropping backslashes."""
+    raw = cmdline.strip()
+    if not raw:
+        return []
+    try:
+        tokens = shlex.split(raw, posix=False)
+    except ValueError:
+        return []
+    cleaned: list[str] = []
+    for tok in tokens:
+        if len(tok) >= 2 and ((tok[0] == '"' and tok[-1] == '"') or (tok[0] == "'" and tok[-1] == "'")):
+            tok = tok[1:-1]
+        if tok:
+            cleaned.append(tok)
+    return cleaned
+
+
+def _basename_lower(token: str) -> str:
+    norm = token.replace("\\", "/").rstrip("/")
+    return norm.rsplit("/", 1)[-1].lower() if norm else ""
+
+
+def _is_verified_python_executable(name: str) -> bool:
+    base = _basename_lower(name)
+    return base in ALLOWED_PYTHON_PROCESS_NAMES or bool(_PYTHON_VERSIONED_RE.fullmatch(base))
+
+
+def _is_ssh_process(name: str) -> bool:
+    base = _basename_lower(name)
+    return base in _SSH_PROCESS_NAMES
+
+
+def _has_ssh_tunnel_cmdline_evidence(tokens: list[str], raw_cmd_lower: str) -> bool:
+    if not tokens:
+        return False
+    first_base = _basename_lower(tokens[0])
+    if first_base in _SSH_PROCESS_NAMES:
+        return True
+    for tok in tokens:
+        base = _basename_lower(tok)
+        if base in ("cloud-cpa-tunnel.cmd", "cloud-cpa-tunnel.sh"):
+            return True
+    if ("cloud-cpa-tunnel.cmd" in raw_cmd_lower or "cloud-cpa-tunnel.sh" in raw_cmd_lower) and any(
+        _basename_lower(t) in ("cmd", "cmd.exe", "bash", "sh", "pwsh", "pwsh.exe", "powershell", "powershell.exe")
+        for t in tokens[:2]
+    ):
+        return True
+    return False
+
+
+def _verify_docker_gateway_cmdline(tokens: list[str], expected_port: int) -> tuple[bool, str]:
+    """Verify cmdline actually executes docker-inference-gateway.py via Python, not as a disguised argument."""
+    if len(tokens) < 2:
+        return False, "command line missing interpreter or script path"
+
+    if not _is_verified_python_executable(tokens[0]):
+        return False, f"command line executable '{tokens[0]}' is not a verified Python runtime"
+
+    # Walk Python interpreter flags until the script argument (reject -c / -m arbitrary execution).
+    idx = 1
+    script_idx: int | None = None
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok in ("-c", "-m"):
+            return False, f"python inline/module execution flag '{tok}' cannot verify {_DOCKER_BRIDGE_SCRIPT_NAME}"
+        if tok in ("-W", "-X"):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        script_idx = idx
+        break
+
+    if script_idx is None:
+        return False, f"command line does not specify {_DOCKER_BRIDGE_SCRIPT_NAME} as the executed script"
+
+    script_token = tokens[script_idx]
+    if _basename_lower(script_token) != _DOCKER_BRIDGE_SCRIPT_NAME:
+        return False, f"executed script '{script_token}' is not {_DOCKER_BRIDGE_SCRIPT_NAME}"
+
+    # Inspect script arguments for contradictions (e.g. explicit --listen pointing to a different port, or SSH/Cloud CPA flags).
+    script_args = tokens[script_idx + 1 :]
+    i = 0
+    while i < len(script_args):
+        arg = script_args[i]
+        arg_low = arg.lower()
+        if "cloud-cpa-tunnel" in arg_low or "cpa.in.ecarx.eu.org" in arg_low:
+            return False, "command line arguments reference deprecated tunnel or Cloud CPA official host"
+        if arg_low in ("--listen", "--port", "-p", "--listen-port"):
+            if i + 1 >= len(script_args):
+                return False, f"missing value for '{arg}'"
+            val_port, pmsg = _parse_port_value(script_args[i + 1])
+            if val_port is None or val_port != expected_port:
+                return False, f"listen port argument '{script_args[i + 1]}' contradicts port {expected_port} ({pmsg})"
+            i += 2
+            continue
+        if arg_low.startswith("--listen=") or arg_low.startswith("--port=") or arg_low.startswith("--listen-port="):
+            raw_v = arg.split("=", 1)[1]
+            val_port, pmsg = _parse_port_value(raw_v)
+            if val_port is None or val_port != expected_port:
+                return False, f"listen port argument '{raw_v}' contradicts port {expected_port} ({pmsg})"
+        i += 1
+
+    return True, "VERIFIED_GATEWAY_CMDLINE"
+
+
 def validate_cloud_cpa_endpoint(url: str) -> tuple[bool, str]:
     """Validate that Cloud CPA endpoint uses official PRIVATE_DIRECT_HTTPS and not legacy 18317/18318 tunnels."""
     raw = str(url or "").strip().rstrip("/")
-    parsed = urllib.parse.urlparse(raw)
-    if parsed.port in FORBIDDEN_LEGACY_TUNNEL_PORTS:
-        return False, f"FORBIDDEN_LEGACY_TUNNEL_PORT: Cloud CPA must not use legacy tunnel port {parsed.port}"
+    try:
+        parsed = urllib.parse.urlsplit(raw)
+        port = parsed.port
+    except ValueError as exc:
+        return False, f"INVALID_CLOUD_CPA_URL: {exc}"
+    if port in FORBIDDEN_LEGACY_TUNNEL_PORTS:
+        return False, f"FORBIDDEN_LEGACY_TUNNEL_PORT: Cloud CPA must not use legacy tunnel port {port}"
     if raw != OFFICIAL_CLOUD_CPA_BASE:
         return False, f"NON_OFFICIAL_CLOUD_CPA_ENDPOINT: expected '{OFFICIAL_CLOUD_CPA_BASE}', got '{raw}'"
     return True, "OFFICIAL_PRIVATE_DIRECT_HTTPS"
@@ -73,7 +323,7 @@ def validate_cloud_cpa_endpoint(url: str) -> tuple[bool, str]:
 
 def classify_port_18318_binding(
     *,
-    port: int,
+    port: int | str,
     process_name: str | None,
     cmdline: str | None,
     forwarding_target: str | None,
@@ -82,32 +332,118 @@ def classify_port_18318_binding(
     """Classify a port 18317/18318 listener without blocking by port alone or trusting filename alone.
 
     Returns (classification, reason):
-      - ('FORBIDDEN_LEGACY_SSH_TUNNEL', ...) for confirmed legacy SSH tunnels (18317/18318)
-      - ('VERIFIED_DOCKER_BRIDGE', ...) ONLY when port==18318, process+cmdline+forwarding_target are verified
-        as non-SSH docker-inference-gateway.py bridge (and not posing as Cloud CPA official entrypoint)
-      - ('UNVERIFIED_SOURCE', ...) whenever source/process/cmdline/target cannot be confirmed
+      - ('FORBIDDEN_LEGACY_SSH_TUNNEL', ...) ONLY when SSH tunnel / legacy tunnel script identity is confirmed
+      - ('FORBIDDEN_RESERVED_LEGACY_PORT', ...) when port 18317 is occupied by a non-SSH or unconfirmed process
+        (port 18317 remains reserved/forbidden without falsely claiming an unconfirmed SSH tunnel)
+      - ('VERIFIED_DOCKER_BRIDGE', ...) ONLY when port==18318, process+cmdline+forwarding_target are strictly verified
+        as non-SSH docker-inference-gateway.py bridge to an authorized local loopback inference port
+      - ('UNVERIFIED_SOURCE', ...) whenever source/process/cmdline/target/port is invalid, contradictory, or unverified
+      - ('NOT_APPLICABLE', ...) for valid ports outside {18317, 18318}
     """
-    if port not in FORBIDDEN_LEGACY_TUNNEL_PORTS:
-        return "NOT_APPLICABLE", f"port {port} outside legacy tunnel range"
-    proc = (process_name or "").strip().lower()
-    cmd = (cmdline or "").strip()
-    target = (forwarding_target or "").strip().lower()
+    port_num, port_msg = _parse_port_value(port)
+    if port_num is None:
+        return "UNVERIFIED_SOURCE", f"invalid listener port ({port_msg})"
+    if port_num not in FORBIDDEN_LEGACY_TUNNEL_PORTS:
+        return "NOT_APPLICABLE", f"port {port_num} outside legacy tunnel range"
 
-    if is_ssh_tunnel is True or "ssh" in proc or "cloud-cpa-tunnel" in cmd.lower():
-        return "FORBIDDEN_LEGACY_SSH_TUNNEL", f"port {port} is a permanently deprecated Cloud CPA SSH tunnel"
-    if port == 18317:
-        return "FORBIDDEN_LEGACY_SSH_TUNNEL", "port 18317 is reserved as permanently deprecated legacy Cloud CPA tunnel"
-    if not proc or not cmd or not target or is_ssh_tunnel is None:
+    proc_raw = (process_name or "").strip()
+    cmd_raw = (cmdline or "").strip()
+    target_raw = (forwarding_target or "").strip()
+    tokens = _tokenize_cmdline(cmd_raw)
+    cmd_lower = cmd_raw.lower()
+
+    ssh_evidence = (
+        is_ssh_tunnel is True
+        or _is_ssh_process(proc_raw)
+        or _has_ssh_tunnel_cmdline_evidence(tokens, cmd_lower)
+    )
+    if ssh_evidence:
+        if is_ssh_tunnel is False:
+            return "UNVERIFIED_SOURCE", (
+                f"contradictory evidence on port {port_num}: is_ssh_tunnel=False conflicts with SSH/tunnel process or command line"
+            )
+        return "FORBIDDEN_LEGACY_SSH_TUNNEL", f"port {port_num} is a confirmed permanently deprecated Cloud CPA SSH tunnel"
+
+    if port_num == 18317:
+        if not proc_raw and not cmd_raw and not target_raw:
+            return "UNVERIFIED_SOURCE", (
+                "port 18317 is reserved/deprecated and listener source is unverified (no confirmed SSH tunnel evidence)"
+            )
+        return "FORBIDDEN_RESERVED_LEGACY_PORT", (
+            f"port 18317 is occupied by non-SSH process '{proc_raw or 'unknown'}'; "
+            "port 18317 remains reserved/forbidden for legacy Cloud CPA tunnel policy (not confirmed as SSH tunnel)"
+        )
+
+    # Port 18318: allow ONLY with complete, strict, non-contradictory Docker bridge evidence.
+    if is_ssh_tunnel is not False:
+        return "UNVERIFIED_SOURCE", "port 18318 requires explicit is_ssh_tunnel=False confirmation"
+    if not proc_raw or not cmd_raw or not target_raw:
         return "UNVERIFIED_SOURCE", "port 18318 lacks verified process, cmdline, or forwarding target; cannot approve"
-    if "docker-inference-gateway.py" not in cmd.lower():
-        return "UNVERIFIED_SOURCE", "port 18318 command line does not match verified docker-inference-gateway.py"
-    if "python" not in proc:
-        return "UNVERIFIED_SOURCE", "port 18318 process identity is not a verified Python runtime"
-    if target.startswith("https://cpa.in.ecarx.eu.org") or "ssh" in target:
-        return "UNVERIFIED_SOURCE", "port 18318 forwarding target is not a valid local non-SSH Docker bridge target"
-    if not (target.startswith("127.0.0.1:") or target.startswith("http://127.0.0.1:")):
-        return "UNVERIFIED_SOURCE", f"port 18318 forwarding target '{target}' is unverified"
-    return "VERIFIED_DOCKER_BRIDGE", "verified non-SSH docker-inference-gateway.py local Docker bridge on 18318"
+    if not _is_verified_python_executable(proc_raw):
+        return "UNVERIFIED_SOURCE", f"port 18318 process '{proc_raw}' is not a verified Python runtime"
+
+    ok_cmd, cmd_reason = _verify_docker_gateway_cmdline(tokens, expected_port=port_num)
+    if not ok_cmd:
+        return "UNVERIFIED_SOURCE", f"port 18318 command line verification failed: {cmd_reason}"
+
+    ok_target, parsed_target, target_reason = parse_loopback_forwarding_target(target_raw)
+    if not ok_target or parsed_target is None:
+        return "UNVERIFIED_SOURCE", f"port 18318 forwarding target verification failed: {target_reason}"
+    if parsed_target not in ALLOWED_DOCKER_BRIDGE_TARGETS:
+        return "UNVERIFIED_SOURCE", f"port 18318 forwarding target {parsed_target} is not in authorized bridge targets"
+
+    return (
+        "VERIFIED_DOCKER_BRIDGE",
+        f"verified non-SSH {_DOCKER_BRIDGE_SCRIPT_NAME} local Docker bridge on 18318 -> {parsed_target[0]}:{parsed_target[1]}",
+    )
+
+
+def evaluate_legacy_port_listeners(listeners: list[dict]) -> dict:
+    """Evaluate a list of listener records using classify_port_18318_binding for cutover verification."""
+    evaluated: list[dict] = []
+    forbidden_tunnels: list[int] = []
+    reserved_port_violations: list[dict] = []
+    unverified_sources: list[dict] = []
+    verified_bridges: list[dict] = []
+
+    for idx, item in enumerate(listeners):
+        if not isinstance(item, dict):
+            unverified_sources.append({"index": idx, "reason": "listener record must be an object"})
+            continue
+        cls, reason = classify_port_18318_binding(
+            port=item.get("port"),
+            process_name=item.get("process_name"),
+            cmdline=item.get("cmdline"),
+            forwarding_target=item.get("forwarding_target"),
+            is_ssh_tunnel=item.get("is_ssh_tunnel"),
+        )
+        rec = {
+            "index": idx,
+            "port": item.get("port"),
+            "classification": cls,
+            "reason": reason,
+        }
+        evaluated.append(rec)
+        if cls == "FORBIDDEN_LEGACY_SSH_TUNNEL":
+            port_num, _ = _parse_port_value(item.get("port"))
+            if port_num is not None and port_num not in forbidden_tunnels:
+                forbidden_tunnels.append(port_num)
+        elif cls == "FORBIDDEN_RESERVED_LEGACY_PORT":
+            reserved_port_violations.append(rec)
+        elif cls == "UNVERIFIED_SOURCE":
+            unverified_sources.append(rec)
+        elif cls == "VERIFIED_DOCKER_BRIDGE":
+            verified_bridges.append(rec)
+
+    passed = not forbidden_tunnels and not reserved_port_violations and not unverified_sources
+    return {
+        "passed": passed,
+        "evaluated": evaluated,
+        "forbidden_legacy_ssh_tunnel_ports": sorted(forbidden_tunnels),
+        "reserved_port_violations": reserved_port_violations,
+        "unverified_sources": unverified_sources,
+        "verified_docker_bridges": verified_bridges,
+    }
 
 
 def sanitize(text: str) -> str:
@@ -278,8 +614,22 @@ def main() -> None:
         default=OFFICIAL_CLOUD_CPA_BASE,
         help="Official Cloud CPA HTTPS endpoint (default: https://cpa.in.ecarx.eu.org/v1; legacy 18317/18318 tunnels rejected)",
     )
+    parser.add_argument(
+        "--listeners-json",
+        default=None,
+        help="Optional path to a JSON file containing observed 18317/18318 listener records to classify via classify_port_18318_binding (never scans host automatically)",
+    )
     parser.add_argument("--json", action="store_true", help="Output JSON result")
     args = parser.parse_args()
+
+    listener_report = None
+    if args.listeners_json:
+        raw_listeners = json.loads(Path(args.listeners_json).read_text(encoding="utf-8"))
+        if isinstance(raw_listeners, dict):
+            raw_listeners = raw_listeners.get("listeners", [])
+        if not isinstance(raw_listeners, list):
+            raise SystemExit("ERROR: --listeners-json must contain a list or {'listeners': [...]}")
+        listener_report = evaluate_legacy_port_listeners(raw_listeners)
 
     target_host = "host.docker.internal" if args.container else args.host
 
@@ -305,13 +655,23 @@ def main() -> None:
         if res["status"] == "FAIL":
             all_ok = False
 
+    if listener_report is not None:
+        print("\n[legacy-port-classification]")
+        print(f"  Evaluated:  {len(listener_report['evaluated'])}")
+        print(f"  Status:     {'PASS' if listener_report['passed'] else 'FAIL'}")
+        if not listener_report["passed"]:
+            all_ok = False
+
     print("\n================================================================================")
     verdict = "PASS" if all_ok else "FAIL"
     print(f"OVERALL CONFORMANCE: {verdict}")
     print("================================================================================")
 
     if args.json:
-        print(json.dumps({"results": results, "verdict": verdict}, indent=2))
+        out_payload = {"results": results, "verdict": verdict}
+        if listener_report is not None:
+            out_payload["listener_classification"] = listener_report
+        print(json.dumps(out_payload, indent=2))
 
     sys.exit(0 if all_ok else 1)
 

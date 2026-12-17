@@ -485,8 +485,14 @@
     }
   },
   "$defs": {
+    "durable_evidence_ref": {
+      "type": "string",
+      "minLength": 3,
+      "pattern": "^(?![/\\\\])(?![A-Za-z]:)(?!.*\\s$)(?!^\\s)(?!.*(?:^|[/\\\\])\\.\\.(?:[/\\\\]|$))(?!.*(?:^|[/\\\\])\\.(?:[/\\\\]|$))(?!.*(?:^|[/\\\\])\\.artifacts(?:[/\\\\]|$))(?!.*\\x00)[A-Za-z0-9._-]+(?:[/][A-Za-z0-9._-]+)*(?:#[A-Za-z0-9._:/-]+)?$",
+      "description": "Strict relative durable evidence reference under a controlled evidence root. Rejects empty/whitespace strings, leading/trailing spaces, absolute/drive paths, '.' or '..' segments, and temporary '.artifacts/' paths. Optional '#<record_id>' locator permits independent per-component record addressing inside one controlled bundle."
+    },
     "effective_gate": {
-      "description": "Strict formal cutover gate validating full snapshot, all component Owner approvals (DECISION-M3-CPA, DECISION-M3-OLLAMA, DECISION-M4-VAULT), and independent component smoke evidence (cpa, ollama, vault). Verify original evidence separately; root schema validation alone does not certify cutover.",
+      "description": "Strict formal cutover gate validating full snapshot, all component Owner approvals (DECISION-M3-CPA, DECISION-M3-OLLAMA, DECISION-M4-VAULT), durable decoupling evidence_ref, and independent component smoke evidence (cpa, ollama, vault). Schema validation alone does not certify cutover; physical evidence must be verified separately by tools/validate_shared_infra_cutover.py.",
       "allOf": [
         { "$ref": "#" },
         {
@@ -501,6 +507,12 @@
                     "DECISION-M3-CPA": { "const": "OWNER_APPROVED" },
                     "DECISION-M3-OLLAMA": { "const": "OWNER_APPROVED" },
                     "DECISION-M4-VAULT": { "const": "OWNER_APPROVED" }
+                  }
+                },
+                "decoupling_tests": {
+                  "required": ["evidence_ref"],
+                  "properties": {
+                    "evidence_ref": { "$ref": "#/$defs/durable_evidence_ref" }
                   }
                 },
                 "component_smoke_evidence": {
@@ -534,10 +546,7 @@
       "type": "object",
       "properties": {
         "status": { "const": "PASS" },
-        "evidence_ref": {
-          "type": "string",
-          "minLength": 3
-        }
+        "evidence_ref": { "$ref": "#/$defs/durable_evidence_ref" }
       }
     },
     "decision_approval_status": {
