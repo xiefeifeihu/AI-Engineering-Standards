@@ -1,15 +1,15 @@
 {
   "schema_version": "1.0.0",
   "repository": "xiefeifeihu/AI-Engineering-Standards",
-  "version": "3.2.1",
-  "tag": "v3.2.1",
-  "tag_object_sha": "23b3bfa41b42c4510e5be4b39537c4dbda896400",
-  "peeled_commit": "51aeb136148af831503d9d8fcf0a74730fb9632a",
-  "locked_at": "2026-12-17T08:47:00Z",
-  "lock_reason": "v3.2.1 补丁版本正式签发 (Std-030 F01/F02/F03、M5 追加式证据契约、GEMINI.md 纳入跟踪与下游解锁, PERSONAL_LOCAL)",
-  "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
-  "ci_run_id": null,
-  "ci_verification_status": "NOT_VERIFIABLE",
+  "version": "3.2.2",
+  "tag": "v3.2.2",
+  "tag_object_sha": "2586c2f2a7eced61d52f03f5084c8a616b5da5ee",
+  "peeled_commit": "badff33154eab0c3ad32f6fe5f83aff3c3c79624",
+  "locked_at": "2026-12-17T13:41:08Z",
+  "lock_reason": "v3.2.2 补丁版本正式签发，main CI Run 50064246139 双平台各 406 项测试全绿，官方工作流作业 154349853782 自动签发附注 Tag v3.2.2 (PERSONAL_LOCAL)。",
+  "approval_evidence_ref": "docs/release-evidence/v3.2.2.json",
+  "ci_run_id": "50064246139",
+  "ci_verification_status": "PASS",
   "previous_locks": [
     {
       "repository": "xiefeifeihu/AI-Engineering-Standards",
@@ -85,6 +85,18 @@
       "peeled_commit": "837a2f00756905aceb902afb47dc36e248578bc3",
       "locked_at": "2026-12-16T14:40:52Z",
       "lock_reason": "v3.2.0 过渡契约正式签发 (STD-002 v2.0.0, DECISION-STD=APPROVED_CONDITIONAL, PERSONAL_LOCAL)",
+      "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
+      "ci_run_id": null,
+      "ci_verification_status": "NOT_VERIFIABLE"
+    },
+    {
+      "repository": "xiefeifeihu/AI-Engineering-Standards",
+      "version": "3.2.1",
+      "tag": "v3.2.1",
+      "tag_object_sha": "23b3bfa41b42c4510e5be4b39537c4dbda896400",
+      "peeled_commit": "51aeb136148af831503d9d8fcf0a74730fb9632a",
+      "locked_at": "2026-12-17T08:47:00Z",
+      "lock_reason": "v3.2.1 补丁版本正式签发 (Std-030 F01/F02/F03、M5 追加式证据契约、GEMINI.md 纳入跟踪与下游解锁, PERSONAL_LOCAL)",
       "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
       "ci_run_id": null,
       "ci_verification_status": "NOT_VERIFIABLE"

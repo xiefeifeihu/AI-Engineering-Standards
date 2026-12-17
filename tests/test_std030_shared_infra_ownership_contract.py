@@ -375,6 +375,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         current_ver = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip().lstrip("v")
         current_tag = f"v{current_ver}"
         current_tag_exists = detect_local_annotated_tag(ROOT, current_tag) is not None
+        has_release_evidence = (ROOT / "docs" / "release-evidence" / f"v{current_ver}.json").is_file()
 
         ok_b, errs_b, payload_b, md_b = build_engineering_baseline(
             project_root=ROOT,
@@ -388,8 +389,9 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertEqual(cand_pr["candidate_pr_status"], "NO_PR")
         self.assertEqual(cand_pr["pr_state"], "NO_PR")
         self.assertFalse(cand_pr["pr_draft"])
-        # No fabricated CI_PASS when current release evidence is missing
-        self.assertEqual(payload_b["recent_ci_facts"]["verification_status"], "NOT_VERIFIABLE")
+        # CI verification status must be PASS only when verified release evidence exists, else NOT_VERIFIABLE
+        expected_ci_status = "PASS" if has_release_evidence else "NOT_VERIFIABLE"
+        self.assertEqual(payload_b["recent_ci_facts"]["verification_status"], expected_ci_status)
         # Already-released annotated tag must NOT be described as not yet created
         self.assertIn(current_tag, md_b)
         if current_tag_exists:
@@ -401,6 +403,8 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 f"正式 Annotated Tag `{current_tag}` 已存在",
                 f"尚未创建正式 `{current_tag}` Tag",
             )
+            if tampered == md_b:
+                tampered = md_b + f"\n尚未创建正式 `{current_tag}` Tag\n"
             sec_errs, _, _ = verify_candidate_pr_section(
                 content=tampered,
                 version_str=current_ver,
@@ -427,7 +431,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             f"Expected tag-misdescribed error for v3.2.0, got: {sec_errs_320}",
         )
 
-        # Handoff also stays NO_PR, NOT_VERIFIABLE CI, and recognizes current/latest released tag
+        # Handoff also stays NO_PR, reflects verified release evidence or NOT_VERIFIABLE, and recognizes released tag
         ok_h, errs_h, payload_h, md_h = build_handoff_payload(
             project_root=ROOT,
             task_id="Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT",
@@ -436,11 +440,15 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertTrue(ok_h, errs_h)
         assert payload_h is not None and md_h is not None
         self.assertEqual(payload_h["version"], current_tag)
-        self.assertEqual(payload_h["ci_run"]["verification_status"], "NOT_VERIFIABLE")
-        self.assertIn("(`candidate_pr_status`)**：`NO_PR`", md_h)
-        if current_tag_exists:
-            self.assertIn(f"(`LATEST_RELEASED_TAG`)**：`{current_tag}`", md_h)
-            self.assertNotIn(f"尚未创建正式 `{current_tag}` Tag", md_h)
+        self.assertEqual(payload_h["ci_run"]["verification_status"], expected_ci_status)
+        if has_release_evidence:
+            self.assertIn(f"(`release_tag`)**：`{current_tag}`", md_h)
+            self.assertIn("**PR 状态**：`NO_PR`", md_h)
+        else:
+            self.assertIn("(`candidate_pr_status`)**：`NO_PR`", md_h)
+            if current_tag_exists:
+                self.assertIn(f"(`LATEST_RELEASED_TAG`)**：`{current_tag}`", md_h)
+                self.assertNotIn(f"尚未创建正式 `{current_tag}` Tag", md_h)
 
     def test_thin_reference_and_active_templates_forbid_legacy_shared_ops_restoration(self) -> None:
         for rel in (
@@ -655,7 +663,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertIn("docker-inference-gateway.py", std002_text)
         self.assertIn("RELEASE_STATUS=RELEASED", std002_text)
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-        self.assertIn(lock["version"], ("3.2.0", "3.2.1"))
+        self.assertIn(lock["version"], ("3.2.0", "3.2.1", "3.2.2"))
         self.assertEqual(lock["tag"], f"v{lock['version']}")
         # Preserve exact immutable v3.2.0 quad either as current lock or in previous_locks
         all_locks = [lock] + list(lock.get("previous_locks") or [])
