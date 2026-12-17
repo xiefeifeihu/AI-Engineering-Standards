@@ -1,12 +1,12 @@
 {
   "schema_version": "1.0.0",
   "repository": "xiefeifeihu/AI-Engineering-Standards",
-  "version": "3.2.0",
-  "tag": "v3.2.0",
-  "tag_object_sha": "dc4d2e088a539a057113d6f11de50cbb867c265c",
-  "peeled_commit": "837a2f00756905aceb902afb47dc36e248578bc3",
-  "locked_at": "2026-12-16T14:40:52Z",
-  "lock_reason": "v3.2.0 过渡契约正式签发 (STD-002 v2.0.0, DECISION-STD=APPROVED_CONDITIONAL, PERSONAL_LOCAL)",
+  "version": "3.2.1",
+  "tag": "v3.2.1",
+  "tag_object_sha": "23b3bfa41b42c4510e5be4b39537c4dbda896400",
+  "peeled_commit": "51aeb136148af831503d9d8fcf0a74730fb9632a",
+  "locked_at": "2026-12-17T08:47:00Z",
+  "lock_reason": "v3.2.1 补丁版本正式签发 (Std-030 F01/F02/F03、M5 追加式证据契约、GEMINI.md 纳入跟踪与下游解锁, PERSONAL_LOCAL)",
   "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
   "ci_run_id": null,
   "ci_verification_status": "NOT_VERIFIABLE",
@@ -76,6 +76,18 @@
       "locked_at": "2026-12-14T07:34:08Z",
       "lock_reason": "v3.1.0 正式签发，main CI 49231914822 双平台通过，签发作业 151461712369。",
       "approval_evidence_ref": "docs/release-evidence/v3.1.0.json"
+    },
+    {
+      "repository": "xiefeifeihu/AI-Engineering-Standards",
+      "version": "3.2.0",
+      "tag": "v3.2.0",
+      "tag_object_sha": "dc4d2e088a539a057113d6f11de50cbb867c265c",
+      "peeled_commit": "837a2f00756905aceb902afb47dc36e248578bc3",
+      "locked_at": "2026-12-16T14:40:52Z",
+      "lock_reason": "v3.2.0 过渡契约正式签发 (STD-002 v2.0.0, DECISION-STD=APPROVED_CONDITIONAL, PERSONAL_LOCAL)",
+      "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
+      "ci_run_id": null,
+      "ci_verification_status": "NOT_VERIFIABLE"
     }
   ]
 }

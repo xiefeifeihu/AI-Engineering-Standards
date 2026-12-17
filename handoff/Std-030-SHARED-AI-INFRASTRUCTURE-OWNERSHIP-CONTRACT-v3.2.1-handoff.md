@@ -11,7 +11,7 @@ change_summary: "自动采集生成任务 Std-030-SHARED-AI-INFRASTRUCTURE-OWNER
 history_reference: null
 primary_entrypoint: false
 source_commit: "9687f961b22df612c4311961e06fc1c1fd508c37"
-content_sha256: "sha256:8e45f27af4ca39ab5dc5babda410639129f22998fb37da2e2e5a4b556cdce3a5"
+content_sha256: "sha256:764abfd4a25953775984fa6212657d62acc78b487fe5ff79284b0b5e90e82855"
 approval_scope: "AI_APPROVABLE"
 approval_status: "IN_REVIEW"
 ---
@@ -23,27 +23,27 @@ TASK_ID=Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT
 VERSION=v3.2.1
 HANDOFF_TYPE=DURABLE
 STATUS=IN_PROGRESS
-COMMIT_HASH=bca4b77ac2dcc21a5ae7352caa282444f340ce5b
-CAPTURED_AT=2026-12-17T08:44:08Z
-CONTENT_SHA256=sha256:d7b322f5635edf99a13bec8a4d57e01f4f1305f9a9940e5af8ad95043174e70f
+COMMIT_HASH=51aeb136148af831503d9d8fcf0a74730fb9632a
+CAPTURED_AT=2026-12-17T08:47:32Z
+CONTENT_SHA256=sha256:c9740bfcfd4de4677aa9286f5a0ce4ed930f0141a641e3feb56ee1730beba47c
 ```
 
 > **强制重核验约束 (`STD-020` §3)**：新会话接手时必须重新核验实时工程事实（Git、Standards 锁定、CI 与 Runtime），严禁仅凭旧聊天摘要推断当前状态。
 
 ## 1. 当前 Git 状态与分支身份 (`git_state`)
 - **当前分支 (`branch`)**：`release/v3.2.1`
-- **当前快照 Commit (`snapshot_commit`)**：`bca4b77ac2dcc21a5ae7352caa282444f340ce5b`
-- **本地 HEAD (`local_head`)**：`bca4b77ac2dcc21a5ae7352caa282444f340ce5b`
-- **远端 main (`remote_head`)**：`bca4b77ac2dcc21a5ae7352caa282444f340ce5b`
+- **当前快照 Commit (`snapshot_commit`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
+- **本地 HEAD (`local_head`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
+- **远端 main (`remote_head`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
 - **工作区干净状态 (`worktree_clean`)**：`false`
 - **Git 状态摘要 (`status_summary`)**：`## release/v3.2.1`
 
 ## 2. 当前 Standards 锁定 (`standards_lock`)
 - **规范仓库 (`repository`)**：`xiefeifeihu/AI-Engineering-Standards`
-- **锁定版本 (`version`)**：`3.2.0`
-- **锁定正式 Tag (`tag`)**：`v3.2.0`
-- **Tag Object SHA (`tag_object_sha`)**：`dc4d2e088a539a057113d6f11de50cbb867c265c`
-- **Peeled Commit (`peeled_commit`)**：`837a2f00756905aceb902afb47dc36e248578bc3`
+- **锁定版本 (`version`)**：`3.2.1`
+- **锁定正式 Tag (`tag`)**：`v3.2.1`
+- **Tag Object SHA (`tag_object_sha`)**：`23b3bfa41b42c4510e5be4b39537c4dbda896400`
+- **Peeled Commit (`peeled_commit`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
 
 ## 3. 实际测试结果汇总 (`test_results`)
 - **核验状态 (`verification_status`)**：`NOT_RUN`
@@ -63,9 +63,9 @@ CONTENT_SHA256=sha256:d7b322f5635edf99a13bec8a4d57e01f4f1305f9a9940e5af8ad950431
 
 ### 4.1 六项 CI / 快照核心概念区分 (`STD-034` / `STD-035`)
 - **1. 基线源 Commit**：`9687f961b22df612c4311961e06fc1c1fd508c37`
-- **2. Git 快照观测时间**：`2026-12-17T08:44:08Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
+- **2. Git 快照观测时间**：`2026-12-17T08:47:32Z`（快照有效时间 24 小时；过期标记 STALE 或 NOT_VERIFIABLE）
 - **3. 最近一次已验证 CI Commit**：`NOT_VERIFIABLE`
-- **4. 当前候选 Commit**：`bca4b77ac2dcc21a5ae7352caa282444f340ce5b`
+- **4. 当前候选 Commit**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
 - **5. 当前待验证事项**：核验本地测试记录与发布范围，未执行远端 CI 不标记通过。
 - **6. 历史 CI 记录**：Run 42169418901, 42169424617, 42177850321, 42177858136, 42553441590, 42553446392, 42571376296, 42571381569, 42583709325, 42583717591, 42747292971, 42760791748, 42763704495, 42763710456, 42772211734, 42772217074, 42783497089, 42783504258, 42800374434, 42800383714, 42835602231, 42835611644, 42843755347, 42843964061（避免每次记录 CI 无限触发基线变更）
 
@@ -176,18 +176,21 @@ CONTENT_SHA256=sha256:d7b322f5635edf99a13bec8a4d57e01f4f1305f9a9940e5af8ad950431
 - **PR 状态标记 (`PR_STATE`)**：`NO_PR`
 - **PR 草稿标记 (`PR_DRAFT`)**：`false`
 - **当前候选 PR Base (`candidate_pr_base`)**：`main`
-- **当前候选 Commit (`candidate_commit`)**：`bca4b77ac2dcc21a5ae7352caa282444f340ce5b`
+- **当前候选 Commit (`candidate_commit`)**：`51aeb136148af831503d9d8fcf0a74730fb9632a`
 - **实时 PR HEAD 核验方式 (`live_pr_head_verification`)**：`NOT_APPLICABLE`
 - **实时 CI 运行记录方式 (`ci_runtime_record`)**：`NOT_APPLICABLE`
-- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-17T08:44:08Z`
-- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.1.0`
-- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（`PERSONAL_LOCAL` 无 PR 本地候选版本，尚未创建正式 `v3.2.1` Tag，远端 CI 实测通过前保持 `NOT_VERIFIABLE`）
+- **状态快照观测时间 (`candidate_observed_at`)**：`2026-12-17T08:47:32Z`
+- **当前最新已发布正式 Tag (`LATEST_RELEASED_TAG`)**：`v3.2.1`
+- **已签发正式 Tag 身份 (`RELEASED_TAG_IDENTITY`)**：`v3.2.1`（Tag Object SHA: `23b3bfa41b42c4510e5be4b39537c4dbda896400`，Peeled Commit: `51aeb136148af831503d9d8fcf0a74730fb9632a`）
+- **发布流程状态 (`RELEASE_STATUS`)**：`CANDIDATE`（正式 Annotated Tag `v3.2.1` 已存在，当前采用 `PERSONAL_LOCAL` 无 PR 模式；因缺失完整发布流程与主线双平台 CI 凭证，发布验收保持 `NOT_VERIFIABLE`，严禁虚构 DRAFT PR 或 `CI_PASS`）
 
 ## 5. 已完成事项 (`completed_items`)
-- [x] Prepared Standards v3.2.1 patch release (VERSION=3.2.1, CHANGELOG.md, test_baseline_sync_and_approval_governance.py, test_std030_shared_infra_ownership_contract.py) incorporating Std-030 F01/F02/F03, M5 append-only contract, and tracked GEMINI.md
+- [x] Issued immutable annotated Tag v3.2.1 (tag_object_sha=23b3bfa41b42c4510e5be4b39537c4dbda896400, peeled_commit=51aeb136148af831503d9d8fcf0a74730fb9632a) on main under PERSONAL_LOCAL to package Std-030 F01/F02/F03, M5 append-only contract, and tracked GEMINI.md while keeping historical v3.2.0 tag untouched
+- [x] Reconciled self standards.lock.json, engineering-manifest.yaml, docs/当前权威基线.md, and docs/CROSS-SESSION-HANDOFF.md strictly within post-release closeout whitelist (zero protected normative files touched after v3.2.1 tag)
+- [x] Downstream AI-Engineering-Hub and AI-KB locks remain on official v3.2.0 (837a2f00); upstream v3.2.1 unblocks Hub T12/T14 UNAUTHORIZED_POST_TAG_COMMIT_BLOCKED without requiring immediate downstream relock
 
 ## 6. 未完成事项 (`pending_items`)
-- [ ] Fast-forward merge release/v3.2.1 to main, issue annotated tag v3.2.1, reconcile self standards.lock.json / engineering-manifest.yaml / baseline / handoff, and verify downstream Hub unblock
+- [ ] Owner decision on D13 document approval, v3.2.1 remote CI evidence (currently NOT_VERIFIABLE under PERSONAL_LOCAL), and future downstream controlled upgrade to v3.2.1
 
 ## 7. 阻断项 (`blockers`)
 - 当前无 `BLOCK` 阻断项。
