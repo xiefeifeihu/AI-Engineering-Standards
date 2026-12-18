@@ -6,11 +6,11 @@ VERSION=3.1.0
 STATUS=ACTIVE
 SCOPE=全平台受管工程仓库 (AI-Engineering-Hub, AI-Engineering-Standards, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-14
+LAST_UPDATED=2026-12-18
 SCHEMA_REF=schemas/standards-lock.schema.json, schemas/documentation-approval.schema.json, schemas/test-coverage-verification.schema.json
 ```
 
-> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。编码智能体必须选择本地四步入口，不得追加 PR、远端 CI、Runner、云端审批或 ZIP。规则 C、H、M、N 及后续发布证据要求据此执行。保留人工决定、文档晋升与锁变更的独立权限。 其他模式保持原要求。
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)（含 [§1.3.1 分级预授权发布机制](../13-git-release/STD-032-release-engineering-contract.md#personal-local-tiered-preauthorization)）。编码智能体必须选择本地四步入口，不得追加 PR、远端 CI、Runner、云端审批或 ZIP；多 AI 协作任务头、角色分工、紧凑回执与反馈提示词同步遵循本文 [§17](#multi-ai-collaboration-governance)。规则 C、H、M、N 及后续发布证据要求据此执行。保留人工决定、文档晋升与锁变更的独立权限。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：
@@ -242,3 +242,65 @@ LOCAL_HEAD == REMOTE_HEAD == TAG_COMMIT == BUILD_COMMIT == LIVE_COMMIT
      - **双向绑定与时间戳强校验**：对于 `STANDARDS_LOCK_PROMOTION` 和 `LOCK_ROLLBACK` 范围，审批记录与 `approval_event` 必须具有完全一致的 `commit_bindings` 和 `content_bindings`，字段逐项严格相等，且 `event_timestamp` 必须精确等于 `merged_at`；内容摘要 **MUST** 严格从 `commit_bindings.consumer.candidate_commit` Git 提交对象重算（禁止工作区旁路）。严禁通过单 Commit 遗留旁路绕过。
      - **智能体权限边界**：严禁智能体执行 PR 合并或扮演 Owner，若 `merged_by.login` 或 `actor.identity_id` 包含智能体角色，门禁必须直接拒绝（`FAILED`）。
      - 满足全部溯源约束后，方可将审批状态标记为 `OWNER_APPROVED`。PR 未真实合入 `main` 前，严禁伪造 `OWNER_APPROVED`。
+
+---
+
+<a id="multi-ai-collaboration-governance"></a>
+
+## 17. 多 AI 协作治理、会话任务头与回执反馈契约 (Multi-AI Collaboration, Task Header & Receipt Contract)
+
+为避免跨 AI 会话协作中的目标混杂、权限漂移、长篇手工大表噪音及无验证代码盲推，所有参与跨工程研发、评审与发布的 AI 会话 **MUST** 遵循以下四项协作治理契约（其中分级预授权发布规则与 [`STD-032 §1.3.1`](../13-git-release/STD-032-release-engineering-contract.md#personal-local-tiered-preauthorization) 协同生效，交接与落盘边界与 [`STD-020`](../16-handoff/STD-020-Cross-Session-Handoff.md) 协同生效）。
+
+### 17.1 单任务单目标隔离原则 (Single-Task Single-Goal Isolation)
+
+1. **严禁紧急修复与慢治理/基建切换捆绑**：紧急业务故障修复（如可逆的 `TIER_1_APP_PATCH` 缺陷修复与回归）与慢节奏治理补证、正式文档晋升、锁版本升级或宿主机基础设施切换（`TIER_2_INFRA_OR_COST`）**MUST NOT** 捆绑在同一任务单或同一 Git 分支中推进。
+2. **防阻断解耦**：严禁因无关的基础设施、历史补证或跨仓治理阻塞项拖延已验证通过的紧急应用补丁交付。执行过程中发现的范围外缺陷或治理欠账，**MUST** 仅在回执 `BLOCKERS_AND_NEXT` 中登记为独立后续任务，不得擅自扩大当前任务 `WORK_SCOPE` 混改。
+3. **主线回归追踪**：临时插入的紧急修复任务应在任务头中通过 `RETURN_TO_MAINLINE` 显式标注完成后需衔接回归的主线任务编号，避免上下文断链。
+
+### 17.2 多 AI 角色分工与能力边界 (Multi-AI Role Division & Boundaries)
+
+1. **云端总控 / 独立评审角色（如 ChatGPT）**：
+   - **核心职责**：负责架构裁定、验收标准与门禁定义、风险分级与修改边界划定（`CHANGE_TIER`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`）以及基于真实实测证据的独立复核（输出 `READY_FOR_OWNER_MERGE`、`CHANGES_REQUESTED` 或 `BLOCK`）。
+   - **严格禁令**：**MUST NOT** 在缺乏本机/目标运行环境实测验证的条件下盲目推送半成品代码、凭臆测编造偏移/文件路径/测试输出或替代运行验证宣称生产可用；**MUST NOT** 代替 Owner 批准 `TIER_2_INFRA_OR_COST` 或 `OWNER_MANDATORY` 决策。
+2. **本地执行 Agent 角色（如 Antigravity / Codex / Claude Code）**：
+   - **核心职责**：负责只读现网与仓库基线溯源、编码与测试实现、Windows/WSL/Playwright 全量真实本地验证、以及严格位于授权范围内的本地发布（含满足 `STD-032 §1.3.1` 条件的 `TIER_1_APP_PATCH` 条件预授权连续发布与失败自动回滚）。
+   - **严格禁令**：**MUST NOT** 越出 `WORK_SCOPE` 或修改 `FORBIDDEN_TOUCH` 所列仓库/路径/不可变 Tag；**MUST NOT** 自批 `AI_APPROVED`、`OWNER_APPROVED`、`HUMAN_ACCEPTED`；**MUST NOT** 对 `TIER_2_INFRA_OR_COST` 跳过 Owner 单独审批直接实施生产切换。
+3. **所有者角色（Owner）**：始终掌握架构与发版最终裁决权、`TIER_2_INFRA_OR_COST` 单独审批权、正式 Tag/锁版本变更决策权以及最终业务 `HUMAN_ACCEPTED` 确认权。
+
+### 17.3 标准 8 行会话任务头与缺省安全兜底 (Standard 8-Line Session Task Header & Safe Fallback)
+
+1. **标准 8 行任务头字段**：跨会话派发、独立评审或协作交接的工程任务 **SHOULD** 在 Prompt 开头显式声明以下 8 项固定键值对字段：
+   ```text
+   TASK_ID=<唯一任务编号>
+   CHANGE_TIER=<TIER_1_APP_PATCH | TIER_2_INFRA_OR_COST>
+   AUTO_RELEASE_ON_VERIFY_PASS=<true | false>
+   WORK_SCOPE=<允许修改的精确仓库与路径范围>
+   FORBIDDEN_TOUCH=<严禁触碰的仓库、路径、历史不可变 Tag 或系统组件>
+   RECEIPT_REQUIRED=<true | false>
+   RECEIPT_FORMAT=<COMPACT_5_FACTS | NONE>
+   RETURN_TO_MAINLINE=<完成后需回归的主线任务编号，无则 NONE>
+   ```
+2. **字段联动与 Fail-Closed 校验**：
+   - 当 `CHANGE_TIER=TIER_2_INFRA_OR_COST` 时，`AUTO_RELEASE_ON_VERIFY_PASS` **MUST** 为 `false`；若输入误设为 `true`，执行 Agent **MUST** 强制按 `false` 阻断自动发布并执行两步制。
+   - 当 `RECEIPT_REQUIRED=true` 时，`RECEIPT_FORMAT` 默认采用 `COMPACT_5_FACTS`；当 `RECEIPT_REQUIRED=false` 时，执行 Agent 仅返回简洁自然语言结论。
+3. **缺失任务头的安全缺省兜底 (Missing-Header Safe Fallback)**：
+   - 当任务来自人工（Owner）自然语言指令，或由执行 Agent 自生成且未补全完整 8 行任务头时，执行 Agent **MUST NOT** 因缺头机械拒绝执行，而 **MUST** 自动按安全默认值推断并严格遵守目标仓库 `AGENTS.md` / `GEMINI.md` 边界：
+     - `CHANGE_TIER`：只要涉及宿主机 `systemd`/网络/网桥/防火墙、跨仓改动、破坏性数据迁移、真实付费调用或正式公开 Tag/锁变更，一律安全推断为 `TIER_2_INFRA_OR_COST`；仅确定属于单仓可逆应用/测试/文档改动时方可推断为 `TIER_1_APP_PATCH`。
+     - `AUTO_RELEASE_ON_VERIFY_PASS`：默认推断为 `false`；仅当 Owner 在当次指令中明确要求部署/发布且同时满足 `TIER_1_APP_PATCH` 全部前提时方可视为 `true`。
+     - `WORK_SCOPE` / `FORBIDDEN_TOUCH`：默认收敛于当前授权仓库，禁止跨仓修改其他工程及篡改历史不可变 Tag。
+     - `RECEIPT_REQUIRED` / `RECEIPT_FORMAT`：完成工程修改或验收交付时默认按 `true` / `COMPACT_5_FACTS` 输出回执；纯问答或只读查询默认按 `false` 简洁作答。
+   - **最小打扰咨询原则**：仅当变更风险级别（`TIER_1` 与 `TIER_2` 边界）或部署/放行权限存在**真实歧义**且无法安全收敛时，执行 Agent 才应向 Owner 提出一次聚焦确认；其余可安全推断的场景直接推进执行。
+
+### 17.4 固定回执与跨会话反馈提示词契约 (Fixed Receipt & Feedback Prompt Contract, 衔接 `STD-020`)
+
+1. **回执开关由任务发起方显式声明**：任务发起方 **MUST** 通过 `RECEIPT_REQUIRED=true|false` 明确是否需要格式化回执。`RECEIPT_REQUIRED=false` 时仅输出简洁自然语言结果；`RECEIPT_REQUIRED=true` 时按 `RECEIPT_FORMAT` 输出。
+2. **`COMPACT_5_FACTS` 固定五项紧凑回执**：任务交付与跨会话汇报默认采用 `COMPACT_5_FACTS` 五项紧凑结构，**不再要求在聊天中手工拼装 70 行大表**；冗长的 JSON 校验明细、完整终端输出日志与逐项证据 **MUST** 落盘至受 `.gitignore` 排除的 `.artifacts/` 目录（如 `.artifacts/acceptance/`、`.artifacts/handoff/temporary/`，遵循 `STD-019` 与 `STD-020`），在回执中仅引用其路径与关键计数：
+   - **`IDENTITY`**：`TASK_ID`、当前分支、精确 40 位 `HEAD`（以及运行态适用时的 `LIVE_COMMIT`）、当前 `VERSION` 与交付状态（如 `CANDIDATE` / `RELEASED`）。
+   - **`VERIFICATION`**：实际执行的验证命令、真实退出码（`exit_code`）、通过/失败用例数、`STD-007` 密钥扫描结果及 `.artifacts/` 日志/JSON 证据路径。
+   - **`CHANGES_AND_ROOT_CAUSE`**：实际修改或新增的文件清单，以及解决的根因或落地的规范/功能摘要。
+   - **`ROLLBACK_POINT`**：精确回滚锚点（上一版本完整 Commit SHA、`:prev` 镜像身份或备份路径）与一键回滚命令。
+   - **`BLOCKERS_AND_NEXT`**：剩余阻断项、待 Owner 决策或待独立评审事项（无则显式写 `NONE`），以及 `RETURN_TO_MAINLINE` 衔接说明。
+3. **可复制跨会话反馈提示词契约**：当执行者完成阶段交付且需要**另一 AI 会话**（如 ChatGPT 独立评审、Owner 架构/发版决策或另一仓库执行 Agent 跟进）参与下一步时，执行者 **MUST** 在回复末尾直接附带一段**自包含、可直接复制**的纯 Markdown 代码块提示词，且 **MUST** 包含：
+   - 完整的标准 8 行会话任务头（精确填写下一环节的 `TASK_ID`、`CHANGE_TIER`、`AUTO_RELEASE_ON_VERIFY_PASS`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`、`RECEIPT_REQUIRED`、`RECEIPT_FORMAT`、`RETURN_TO_MAINLINE`）；
+   - 本轮经实测核验的客观事实（分支、40 位 Commit、真实校验命令与退出码、变更范围，严禁混入未核验假设）；
+   - 明确的评审/决策事项或下一步执行边界，以及对接收方是否需要回执（`RECEIPT_REQUIRED=true|false`）的显式要求。

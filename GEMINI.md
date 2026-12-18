@@ -23,7 +23,14 @@
 - **`PERSONAL_LOCAL` 个人日常模式（`STD-032 §1.3`）**：日常收口优先使用本地校验与远端备份，不引入自托管 Runner、付费资源或无意义的跨仓重刷。
 - **禁止依旧路径恢复写权限**：禁止根据旧模板、物理目录、`AIKB_VAULT_*` 或 `aikb-vault://` 恢复 AI-KB 共享运维写权限，禁止恢复 `18317`/`18318` Cloud CPA SSH 隧道。
 
-## 4. 核心校验入口
+## 4. 多 AI 协作治理与分级预授权发布薄引用（`STD-032 §1.3.1` / `STD-034 §17`）
+
+- **分级预授权发布（[`STD-032 §1.3.1`](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local-tiered-preauthorization)）**：`PERSONAL_LOCAL` 下严格区分 `TIER_1_APP_PATCH`（单仓可逆、零付费调用、不动宿主机 `systemd`/网络/网桥、无破坏性库迁移、具备 `:prev` 镜像与 DB 自动回滚；声明 `AUTO_RELEASE_ON_VERIFY_PASS=true` 且本地 `verify` 与 `STD-007` 密钥扫描全 `exit_code=0` 时允许同会话连续 `merge-backup -> deploy -> smoke`，失败自动 `rollback`）与 `TIER_2_INFRA_OR_COST`（宿主机基建/跨仓/破坏性迁移/真实付费/正式公开 Tag，强制预检 + Owner 单独审批两步制）。
+- **单任务单目标与角色分工（[`STD-034 §17.1–§17.2`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance)）**：严禁将紧急业务修复与慢治理补证/基建切换捆绑；云端总控/独立评审（如 ChatGPT）负责架构裁定、验收标准、风险边界与独立复核（严禁无本机运行验证盲推半成品代码），本地执行 Agent（如 Antigravity/Codex）负责只读现网溯源、编码、Windows/WSL/Playwright 全量实测与授权内本地发布。
+- **标准 8 行会话任务头与缺省兜底（[`STD-034 §17.3`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance)）**：固定 `TASK_ID`、`CHANGE_TIER`、`AUTO_RELEASE_ON_VERIFY_PASS`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`、`RECEIPT_REQUIRED`、`RECEIPT_FORMAT`、`RETURN_TO_MAINLINE`；人工自然语言或自生成任务未带完整任务头时按安全默认推断（默认 `AUTO_RELEASE_ON_VERIFY_PASS=false`，涉 `TIER_2` 自动升档），仅在风险级别或部署权限存在真实歧义时咨询 Owner。
+- **固定回执与反馈提示词（[`STD-034 §17.4`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance) / [`STD-020`](./standards/16-handoff/STD-020-Cross-Session-Handoff.md)）**：按 `RECEIPT_REQUIRED=true|false` 决定是否输出回执，默认使用 `COMPACT_5_FACTS`（`IDENTITY`、`VERIFICATION`、`CHANGES_AND_ROOT_CAUSE`、`ROLLBACK_POINT`、`BLOCKERS_AND_NEXT`），冗长明细落盘 `.artifacts/` JSON；需另一 AI 会话评审或跟进时，必须直接输出自带 8 行任务头与明确 `RECEIPT_REQUIRED` 的可复制反馈提示词代码块。
+
+## 5. 核心校验入口
 
 ```powershell
 python tools/validate-schemas.py
