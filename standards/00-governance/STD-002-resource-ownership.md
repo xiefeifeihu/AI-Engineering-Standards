@@ -95,25 +95,33 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ## 3. `TRANSITION -> EFFECTIVE` 可度量、可机检切换门禁
 
-发布标签不触发状态切换。根 Schema 用于兼容读取历史快照。正式切换验收 **MUST** 区分并独立报告三类结果，严禁以 Schema 结构通过替代实体证据通过：
-1. **根 Schema 兼容校验 (`root_schema_status`)**：验证快照满足 `schemas/shared-infra-ownership-transition.schema.json` 根结构（允许只读解析历史快照，含历史 `.artifacts/` 引用）。
-2. **严格生效门禁 (`strict_gate_status`)**：调用 `#/$defs/effective_gate`，强制校验完整快照、`DECISION-M3-CPA`/`DECISION-M3-OLLAMA`/`DECISION-M4-VAULT` 子项 `OWNER_APPROVED`、`decoupling_tests.evidence_ref` 与 `component_smoke_evidence`（`cpa`/`ollama`/`vault`）均满足 `#/$defs/durable_evidence_ref`（拒绝空串、纯空白、路径穿越、绝对路径与临时 `.artifacts/` 引用）。
-3. **实体证据与端口分类核验 (`physical_evidence_status` + `listener_classification_status`)**：调用官方校验器 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py)（内部调用 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `classify_port_18318_binding`）在受控持久化证据根目录下核验文件存在可读、规范化路径防穿越与防符号链接逃逸、文件 SHA-256 一致、T01–T10 逐项可追溯、CPA/Ollama/Vault 三项独立组件冒烟记录（允许同一受控包内通过 `#<record_id>` 独立定位，禁止无组件区分复用同一结果）及原始 Owner 批准可追溯性；任何本机绝对生产路径不得写死为通用标准。
+发布标签不触发状态切换。根 Schema 用于兼容读取历史快照。正式切换验收 **MUST** 区分并独立报告五类结论，严禁以 Schema 结构通过、离线预检或 `NOT_RUN` / `NOT_VERIFIABLE` 替代正式认证通过：
+1. **根 Schema 兼容校验 (`ROOT_SCHEMA_VALIDATION` / `root_schema_status`)**：验证快照满足 `schemas/shared-infra-ownership-transition.schema.json` 根结构（允许只读解析历史快照，含历史 `.artifacts/` 引用）。
+2. **严格生效门禁 (`STRICT_SCHEMA_GATE` / `strict_gate_status`)**：调用 `#/$defs/effective_gate`，强制校验完整快照、`DECISION-M3-CPA`/`DECISION-M3-OLLAMA`/`DECISION-M4-VAULT` 子项 `OWNER_APPROVED`、`decoupling_tests.evidence_ref` 与 `component_smoke_evidence`（`cpa`/`ollama`/`vault`）均满足 `#/$defs/durable_evidence_ref`（拒绝空串、纯空白、路径穿越、绝对路径与临时 `.artifacts/` 引用）。
+3. **实体证据核验 (`PHYSICAL_EVIDENCE_VALIDATION` / `physical_evidence_status`)**：调用官方校验器 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py) 在受控持久化证据根目录下核验文件存在可读、规范化路径防穿越与防符号链接/重解析点逃逸、文件 SHA-256 完整性及冲突拒绝、`T01`–`T10` 逐项唯一可追溯（支持单源与跨仓追加式 8+2 联合汇总，拒绝 `result`/`status` 矛盾与静默覆盖重复用例）、`cpa`/`ollama`/`vault` 独立正式组件不变量冒烟证明范围，以及本地受控引用或外部可信导出的原始 Owner 批准实体核验；任何本机绝对生产路径不得写死为通用标准。
+4. **监听观测与网桥分类 (`LISTENER_CLASSIFICATION` / `listener_classification_status`)**：调用 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `evaluate_listener_observation_evidence` / `classify_port_18318_binding`，要求完整可追溯的观测元数据（采集时间 `collected_at`、执行来源 `collector`、覆盖 `18317`/`18318` 的扫描范围 `scan_scope`、完成状态 `collection_status=COMPLETE` 及观测结果 `listeners`），严格区分未采集、无证明空数组、已证明零监听终态、部分采集、采集失败、合法历史 `18318` 非 SSH 网桥、已确认 SSH 隧道与来源未知/失效转发目标（含 `18318 -> 18317`）。
+5. **正式切换认证 (`FORMAL_CUTOVER_CERTIFICATION` / `overall_cutover_certified`)**：仅当上述全部必要门禁实测为 `PASS` 且 Owner 批准实体为 `VERIFIED` 时方可输出 `True`；任何 `NOT_RUN`、`UNKNOWN`、`NOT_VERIFIABLE`、`FAIL` 或 `BLOCK` 均 **MUST NOT** 产生正式认证通过。离线 Schema 预检（`--schema-precheck-only`）仅用于结构预检，不得被解释为正式认证通过。
 
-单凭根 Schema 结构验证、严格门禁 PASS、总项批准或条件批准均不得判定交接生效。
+单凭根 Schema 结构验证、严格门禁 PASS、总项批准、条件批准或离线预检均不得判定交接生效。
 
-### 3.1 M5 追加式长期证据契约 (`M5_APPEND_ONLY_SUPPLEMENT`)
+### 3.1 M5 追加式长期证据契约 (`M5_APPEND_ONLY_SUPPLEMENT`) 与跨仓 8+2 联合证据
 
-为在不篡改既有不可变 M5 历史记录（且不向 `additionalProperties: false` 的原始 M5 报文违规增塞新字段）的前提下完成后续补充核验，正式长期验收 **MUST** 遵循以下追加式证据契约（协同 [`STD-033`](../12-acceptance/STD-033-platform-verification-governance.md) 与 [`STD-016`](../12-acceptance/STD-016-acceptance-evidence-zip.md)）：
+为在不篡改既有不可变 M5 历史记录（且不向 `additionalProperties: false` 的原始 M5 报文违规增塞新字段）的前提下完成后续补充核验与跨仓联合补证，正式长期验收 **MUST** 遵循以下追加式证据契约（协同 [`STD-033`](../12-acceptance/STD-033-platform-verification-governance.md) 与 [`STD-016`](../12-acceptance/STD-016-acceptance-evidence-zip.md)）：
 
-1. **原始 M5 不可变**：原始 M5 记录一经归档保持只读不可变，严禁原地改写或向原始报文塞入未定义字段。
-2. **独立追加补充记录与重新验证快照**：允许追加独立的 `M5_APPEND_ONLY_SUPPLEMENT` 补充记录及一份新的符合 `#/$defs/effective_gate` 的重新验证快照，并在外层通过 `original_m5_sha256` 与 `verification_snapshot_sha256` 建立密码学摘要关联。
-3. **真实时间与代码身份**：新执行的测试与重验必须记录真实执行时间（`executed_at` / `reverified_at`）及实际 40 位代码提交身份（`code_identity.commit_sha`）。
-4. **禁止事后追认历史缺失**：新测试仅证明当前执行时刻的核验结果，`retroactive_backfill_claimed` **MUST** 为 `false`，严禁以新测试追认历史缺失证据。
+1. **原始 M5 与历史结果不可变**：原始 M5 记录及各仓已归档补充/测试原件一经生成保持只读不可变，严禁原地改写、覆盖或向原始报文塞入未定义字段。
+2. **摘要分类与规范化快照绑定 (`F06`)**：严格区分 `MISSING`（未提供）、`INVALID`（非法格式）、`VALID_MATCH` 与 `VALID_MISMATCH` 四类 SHA-256 状态；非法摘要（如 `"INVALID"`）不得静默跳过；`verification_snapshot_sha256` 须按确定性规范化 JSON 方法（`sort_keys=True`、紧凑分隔符 `(",", ":")`、`ensure_ascii=False`、`allow_nan=False`、UTF-8 编码）计算并强绑定；`evidence_digests` 与 `supplement.evidence_sha256` 出现同路径不同摘要冲突时一律拒绝。
+3. **冲突结果与重复用例禁止静默遮盖 (`F05`)**：在 suite、case、component 各层同时存在 `result` 与 `status` 时必须语义一致，任何显式失败/阻断/跳过/未知均不得被另一字段的 `PASS` 遮盖；`T01`–`T10` 须具备唯一完整条目，禁止通过后续记录静默覆盖重复编号（重试须保留单条目内的 `attempts` 尝试历史并遵循 `LATEST_ATTEMPT_AUTHORITATIVE` 受控最终结果规则）。
+4. **跨仓追加式 `T01`–`T10` 联合证据 (`CROSS_REPO_JOINT_DECOUPLING_EVIDENCE`)**：允许 `AI-Engineering-Hub` 与 `AI-KB` 分别在各自边界内独立产出解耦用例证据（例如 Hub 8 项 + AI-KB `T02`/`T04` 2 项），再只读合并为独立验证快照；不要求两仓 Commit SHA 或执行时间相同，严禁强制跨仓操作对方生产进程；各来源须保留实际 `source_repo`、40 位 `commit_sha`、真实 `executed_at`、原始 `evidence_ref` 与 SHA-256、兼容运行配置范围及 `historical_evidence_status`（禁止以当前复验事后追认历史缺失，`retroactive_backfill_claimed` 必须为 `false`）；跨来源同一用例编号重复或结果矛盾、缺失 `T02`/`T04` 或运行配置不兼容时一律阻断。
 5. **受控持久化证据目录**：长期验收证据 **MUST** 保存在受控持久化证据根目录；`.artifacts/` 仅可作为生成中间目录，**MUST NOT** 作为长期唯一证据引用。
-6. **逐项与独立组件可追溯**：`T01`–`T10` 须逐项提供测试标识、执行时间与结果；`cpa`、`ollama`、`vault` 须具备独立可核验证据（可为独立文件或同一受控包内带 `#<record_id>` 定位符的独立组件记录）。
-7. **原始 Owner 批准可追溯**：补充记录须引用原始 Owner 批准记录且 `auto_generated: false`，严禁自动生成或伪造 Owner 批准。
-8. **三类结论独立保留**：校验输出必须独立保留 `root_schema_status`、`strict_gate_status` 与 `physical_evidence_status` 三类结果；不将生产 M5 原始资料或真实敏感数据提交到仓库。
+6. **批准实体核验 (`F06`)**：`auto_generated: false` 与非空 `original_approval_ref` 仅代表声明存在，须区分声明存在、批准实体已核验 (`VERIFIED`) 与批准无法核验 (`NOT_VERIFIABLE`) 三类语义；本地受控引用须核验文件、路径安全、SHA-256、全部 8 项正式决策编号为 `OWNER_APPROVED` 及来源元数据；外部批准系统须通过受控接口或可信导出证据核验；无法核验时严禁产生正式认证通过，严禁替 Owner 生成批准。
+7. **五类结论独立保留**：校验输出必须独立保留 `ROOT_SCHEMA_VALIDATION`、`STRICT_SCHEMA_GATE`、`PHYSICAL_EVIDENCE_VALIDATION`、`LISTENER_CLASSIFICATION` 与 `FORMAL_CUTOVER_CERTIFICATION` 五类结果；不将生产 M5 原始资料或真实敏感数据提交到仓库。
+
+### 3.2 组件冒烟证明范围 (`BASIC_REACHABILITY` vs `FORMAL_INVARIANT_VERIFICATION`)
+
+正式组件切换证明 **MUST** 区分基础可达性探测与正式组件不变量核验，优先复用既有合法独立验收凭证，**MUST NOT** 为通过校验强制读取真实业务资料、暴露真实密钥或发起有费用的真实模型调用：
+- **CPA (`cpa`)**：HTTP `401` 仅证明端点可达及未认证请求被拦截（`BASIC_REACHABILITY`），**MUST NOT** 直接推导授权推理正常；正式组件验证须具备非纯可达性控制面/鉴权边界/属主配置不变量证明。
+- **Ollama (`ollama`)**：`/api/tags` HTTP `200` 仅证明服务可达与模型目录可读（`BASIC_REACHABILITY`），**MUST NOT** 自动推导真实推理已验证。
+- **独立 Vault (`vault`)**：TCP 连通与 `systemd active` 仅证明进程与监听存活（`BASIC_REACHABILITY`），**MUST NOT** 自动推导 `mTLS`、单调吊销保护与只追加审计日志全部通过；正式 Vault 核验须覆盖 `mTLS`、`monotonic_revocation` 与 `audit_append_only` 三项不变量证据。
 
 > **历史审批枚举可追溯映射规则**：主线自锁文件 `standards.lock.json` 中记录的 `DECISION-STD=APPROVED_CONDITIONAL`（`PERSONAL_LOCAL` 过渡契约条件批准）在 `TRANSITION` 快照中按原值映射为 `APPROVED_CONDITIONAL`，**MUST NOT** 静默转换为 `OWNER_APPROVED`；`EFFECTIVE` 与 `#/$defs/effective_gate` 仅接受显式 `OWNER_APPROVED`，任何 `APPROVED_CONDITIONAL`、`IN_REVIEW` 或 `PENDING` 均直接阻断切换。`v3.2.0` 标签注记不替代 `docs/DECISION-RECORD.md#D13` 文档审批或运行切换批准。
 
@@ -137,12 +145,14 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ---
 
-## 4. Cloud CPA 官方入口更正与历史 SSH 隧道永久废弃
+## 4. Cloud CPA 官方入口更正、历史 SSH 隧道永久废弃与 Docker 网桥生命周期契约 (`F07`)
 
-仅将经真实进程身份、命令行脚本参数和转发目标严格核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`（由 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `classify_port_18318_binding` 及 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py) 执行判定）：
-- **严格地址与端口解析**：转发目标必须通过严格回环地址与合法数字端口（`1..65535`）解析，且仅允许转发至已授权的本地共享推理端口（`11434` / `18117`）；禁止仅凭字符串前缀放行，拒绝非数字、空端口、`0`、`65536`、非回环地址及任何指向 Cloud CPA 官方域名的伪装目标。
-- **18317 端口策略**：`18317` 保持永久禁用/保留端口政策；仅当确认 SSH 进程或历史隧道脚本身份时返回 `FORBIDDEN_LEGACY_SSH_TUNNEL`，非 SSH 进程占用返回 `FORBIDDEN_RESERVED_LEGACY_PORT`，来源未知或证据矛盾返回 `UNVERIFIED_SOURCE`，**MUST NOT** 在未确认 SSH 身份时直接宣称发现历史 SSH 隧道。
-- **18318 端口策略**：仅当同时核实 Python 进程身份、实际执行脚本为 `docker-inference-gateway.py`（拒绝文件名子串或无关参数伪装）、无矛盾监听参数、显式 `is_ssh_tunnel=false` 且转发目标为合法本地回环共享推理端口时，方可判定为 `VERIFIED_DOCKER_BRIDGE`；不得将其设为 Cloud CPA 官方入口；来源未知、证据矛盾或无法解析时返回 `UNVERIFIED_SOURCE` 并阻断正式切换通过。
+仅将经真实进程身份、命令行脚本参数和转发目标严格核实的历史 Cloud CPA SSH 隧道计入 `active_tunnel_ports`（由 [`tools/check-shared-inference.py`](../../tools/check-shared-inference.py) 的 `classify_port_18318_binding`、`evaluate_listener_observation_evidence` 及 [`tools/validate_shared_infra_cutover.py`](../../tools/validate_shared_infra_cutover.py) 执行判定）：
+- **严格地址与端口解析**：转发目标必须通过严格回环地址与合法数字端口（`1..65535`）解析，且仅允许转发至已授权的本地共享推理端口（`11434` / `18117`）；禁止仅凭字符串前缀放行，拒绝非数字、空端口、`0`、`65536`、非回环地址、失效历史映射（例如 **`18318 -> 18317`**）及任何指向 Cloud CPA 官方域名的伪装目标。
+- **18317 端口策略**：`18317` 保持永久禁用/保留端口政策；仅当确认 SSH 进程或历史隧道脚本身份时返回 `FORBIDDEN_LEGACY_SSH_TUNNEL`，非 SSH 进程占用返回 `FORBIDDEN_RESERVED_LEGACY_PORT`，来源未知或证据矛盾返回 `UNVERIFIED_SOURCE`，**MUST NOT** 仅凭监听端口判定实际 SSH 身份。
+- **18318 历史条件兼容策略（非必选）**：仅当同时核实 Python 进程身份、实际执行脚本为 `docker-inference-gateway.py`（拒绝文件名子串或无关参数伪装）、无矛盾监听参数、显式 `is_ssh_tunnel=false` 且转发目标为合法本地回环共享推理端口（`127.0.0.1:18117` / `11434` 或 `[::1]`，严禁 `18318 -> 18317`）时，方可判定为 `VERIFIED_DOCKER_BRIDGE`；不得将其设为 Cloud CPA 官方入口；来源未知、证据矛盾或转发目标失效时返回 `UNVERIFIED_SOURCE` 并阻断正式切换通过。
+- **无监听清退终态 (`VERIFIED_ZERO_LISTENERS`)**：经完整范围观测证据（含采集时间、执行来源、明确覆盖 `18317` 与 `18318` 的扫描范围及 `collection_status=COMPLETE`）证实本机 `18317` 与 `18318` 均无监听，即满足历史隧道清退相关门禁；**MUST NOT** 要求 `AI-Engineering-Hub` 为通过校验而恢复 `18318` 监听。
+- **下游候选新网桥事实界定（非强制跨工程永久标准）**：已只读核实 `AI-Engineering-Hub v0.23.3` 存在候选实现 `ops/infra/hub-docker-inference-gateway.py`（默认映射 `8317 -> 127.0.0.1:18117` 与 `11434 -> 127.0.0.1:11434`，显式排除 `18317`/`18318`，Cloud CPA 走 `https://cpa.in.ecarx.eu.org/v1`，且尚未经 Owner 批准在生产切换）。该实现仅记录为当前已核实的下游实现事实，**MUST NOT** 在未经 Owner 批准的情况下将其全部实现细节提升为跨工程永久强制标准；其与 `18317`/`18318` 无监听终态兼容。
 
 > **历史错误更正说明**：`STD-002 v1.0.0` 曾将 `cpa-cloud` 登记为 `ai-kb-infra` 下的 `scripts/cpa/cloud-cpa-tunnel.cmd`（经本机 `18317` / Docker 中继 `18318` SSH 隧道转发至旧公网域名）。该登记现正式认定为历史过时错误，自本修订起彻底更正。
 

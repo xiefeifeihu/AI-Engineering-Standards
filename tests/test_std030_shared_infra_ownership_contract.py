@@ -370,12 +370,25 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
     def test_personal_local_release_facts_never_fabricate_draft_pr_untagged_or_ci_pass(self) -> None:
         from tools.generate_engineering_baseline import build_engineering_baseline
         from tools.generate_handoff import build_handoff_payload
-        from tools.release_evidence import detect_local_annotated_tag, verify_candidate_pr_section
+        from tools.release_evidence import (
+            detect_local_annotated_tag,
+            is_verified_released_evidence,
+            verify_candidate_pr_section,
+        )
 
         current_ver = (ROOT / "VERSION").read_text(encoding="utf-8-sig").strip().lstrip("v")
         current_tag = f"v{current_ver}"
         current_tag_exists = detect_local_annotated_tag(ROOT, current_tag) is not None
-        has_release_evidence = (ROOT / "docs" / "release-evidence" / f"v{current_ver}.json").is_file()
+        release_ev_path = ROOT / "docs" / "release-evidence" / f"v{current_ver}.json"
+        has_verified_release_evidence = (
+            release_ev_path.is_file()
+            and is_verified_released_evidence(
+                ROOT,
+                release_ev_path,
+                expected_version=current_ver,
+                verify_local_git_tag=True,
+            )[0]
+        )
 
         ok_b, errs_b, payload_b, md_b = build_engineering_baseline(
             project_root=ROOT,
@@ -390,7 +403,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertEqual(cand_pr["pr_state"], "NO_PR")
         self.assertFalse(cand_pr["pr_draft"])
         # CI verification status must be PASS only when verified release evidence exists, else NOT_VERIFIABLE
-        expected_ci_status = "PASS" if has_release_evidence else "NOT_VERIFIABLE"
+        expected_ci_status = "PASS" if has_verified_release_evidence else "NOT_VERIFIABLE"
         self.assertEqual(payload_b["recent_ci_facts"]["verification_status"], expected_ci_status)
         # Already-released annotated tag must NOT be described as not yet created
         self.assertIn(current_tag, md_b)
@@ -441,7 +454,7 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         assert payload_h is not None and md_h is not None
         self.assertEqual(payload_h["version"], current_tag)
         self.assertEqual(payload_h["ci_run"]["verification_status"], expected_ci_status)
-        if has_release_evidence:
+        if has_verified_release_evidence:
             self.assertIn(f"(`release_tag`)**：`{current_tag}`", md_h)
             self.assertIn("**PR 状态**：`NO_PR`", md_h)
         else:
@@ -449,6 +462,100 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             if current_tag_exists:
                 self.assertIn(f"(`LATEST_RELEASED_TAG`)**：`{current_tag}`", md_h)
                 self.assertNotIn(f"尚未创建正式 `{current_tag}` Tag", md_h)
+
+    def test_a02_invalid_release_evidence_file_never_marks_ci_pass(self) -> None:
+        import shutil
+        from tools.generate_engineering_baseline import build_engineering_baseline
+        from tools.generate_handoff import build_handoff_payload
+        from tools.release_evidence import is_verified_released_evidence
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_root = Path(tmp) / "standards_copy"
+            fake_root.mkdir(parents=True)
+            for item in ("VERSION", "standards.lock.json", "engineering-manifest.yaml", "AGENTS.md", "CLAUDE.md", "GEMINI.md"):
+                shutil.copy2(ROOT / item, fake_root / item)
+            shutil.copytree(ROOT / "docs", fake_root / "docs")
+            shutil.copytree(ROOT / "schemas", fake_root / "schemas")
+            shutil.copytree(ROOT / "handoff", fake_root / "handoff")
+
+            # Use a fresh version 3.9.9 with ONLY an invalid/unverified release-evidence file (no git tag, FAIL ci_status)
+            (fake_root / "VERSION").write_text("3.9.9\n", encoding="utf-8")
+            rev_dir = fake_root / "docs" / "release-evidence"
+            # Remove historical evidence files so only the invalid current-version evidence exists
+            for old_ev in rev_dir.glob("*.json"):
+                old_ev.unlink()
+
+            invalid_cases = [
+                ("corrupt_json", "{not valid json"),
+                ("candidate_not_released", json.dumps({
+                    "repository": "xiefeifeihu/AI-Engineering-Standards",
+                    "version": "3.9.9",
+                    "release_flow_status": "CANDIDATE",
+                    "ci_status": "PASS",
+                })),
+                ("failed_ci_status", json.dumps({
+                    "repository": "xiefeifeihu/AI-Engineering-Standards",
+                    "version": "3.9.9",
+                    "pr_status": "NO_PR",
+                    "pr_number": None,
+                    "pr_run_id": None,
+                    "pr_merged": False,
+                    "pr_merged_by": None,
+                    "release_profile": "PERSONAL_LOCAL",
+                    "release_flow_status": "RELEASED",
+                    "ci_status": "FAIL",
+                    "windows_status": "FAIL",
+                    "ubuntu_status": "PASS",
+                    "main_head": "a" * 40,
+                    "candidate_commit": "a" * 40,
+                    "snapshot_commit": "a" * 40,
+                    "last_verified_ci_commit": "a" * 40,
+                    "release_tag": "v3.9.9",
+                    "tag_object_sha": "b" * 40,
+                    "peeled_commit": "a" * 40,
+                    "push_run_id": "12345",
+                    "main_ci_run_id": "12345",
+                    "push_head_branch": "main",
+                    "windows_job": "101",
+                    "ubuntu_job": "102",
+                    "tag_publish_job": "103",
+                    "tag_publish_status": "PASS",
+                    "test_count": 406,
+                    "test_failed": 1,
+                    "test_skipped": 0,
+                })),
+            ]
+
+            for label, content in invalid_cases:
+                with self.subTest(invalid_evidence=label):
+                    ev_file = rev_dir / "v3.9.9.json"
+                    ev_file.write_text(content, encoding="utf-8")
+                    ok_ev, _, _ = is_verified_released_evidence(
+                        fake_root, ev_file, expected_version="3.9.9", verify_local_git_tag=True
+                    )
+                    self.assertFalse(ok_ev, f"Invalid evidence '{label}' must never pass is_verified_released_evidence")
+                    ok_b, _, payload_b, _ = build_engineering_baseline(
+                        project_root=fake_root,
+                        scope="standards-release",
+                        allow_offline=True,
+                    )
+                    if ok_b and payload_b is not None:
+                        self.assertNotEqual(
+                            payload_b["recent_ci_facts"]["verification_status"],
+                            "PASS",
+                            f"Invalid release evidence file '{label}' must NEVER cause baseline CI PASS",
+                        )
+                    ok_h, _, payload_h, _ = build_handoff_payload(
+                        project_root=fake_root,
+                        task_id="Std-030-SHARED-AI-INFRASTRUCTURE-OWNERSHIP-CONTRACT",
+                        allow_offline=True,
+                    )
+                    if ok_h and payload_h is not None:
+                        self.assertNotEqual(
+                            payload_h["ci_run"]["verification_status"],
+                            "PASS",
+                            f"Invalid release evidence file '{label}' must NEVER cause handoff CI PASS",
+                        )
 
     def test_thin_reference_and_active_templates_forbid_legacy_shared_ops_restoration(self) -> None:
         for rel in (
@@ -682,6 +789,36 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         spec.loader.exec_module(mod)
         return mod
 
+    def _make_listener_observation_envelope(
+        self,
+        listeners: list[dict] | None = None,
+        *,
+        collected_at: str = "2026-12-17T03:04:00Z",
+        collector: str = "synthetic-host-listener-collector",
+        scan_scope: dict | None = None,
+        collection_status: str = "COMPLETE",
+    ) -> dict:
+        return {
+            "collected_at": collected_at,
+            "collector": collector,
+            "scan_scope": scan_scope if scan_scope is not None else {"ports": [18317, 18318], "scope_complete": True},
+            "collection_status": collection_status,
+            "listeners": listeners if listeners is not None else [],
+        }
+
+    def _make_valid_bridge_observation(self) -> dict:
+        return self._make_listener_observation_envelope(
+            listeners=[
+                {
+                    "port": 18318,
+                    "process_name": "python.exe",
+                    "cmdline": "python D:\\Projects\\AI-Engineering-Hub\\scripts\\docker-inference-gateway.py --listen 18318",
+                    "forwarding_target": "127.0.0.1:18117",
+                    "is_ssh_tunnel": False,
+                }
+            ]
+        )
+
     def _write_synthetic_cutover_fixture(
         self,
         evidence_root: Path,
@@ -695,12 +832,14 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             "suite_id": "shared-infra-decoupling-t01-t10",
             "executed_at": "2026-12-17T03:00:00Z",
             "result": "PASS",
+            "status": "PASS",
             "cases": [
                 {
                     "case_id": f"T{i:02d}",
                     "test_id": f"std030-decoupling-case-t{i:02d}",
                     "executed_at": "2026-12-17T03:00:00Z",
                     "result": "PASS",
+                    "status": "PASS",
                 }
                 for i in range(1, 11)
             ],
@@ -716,29 +855,48 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         }
         snapshot = _make_effective_payload()
 
+        smoke_specs = {
+            "cpa": {
+                "component": "cpa",
+                "test_id": "smoke-cpa-001",
+                "executed_at": "2026-12-17T03:01:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": ["direct_https_endpoint_verified", "auth_boundary_enforced", "hub_owner_control_plane"],
+                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-cpa-acceptance-ref",
+            },
+            "ollama": {
+                "component": "ollama",
+                "test_id": "smoke-ollama-001",
+                "executed_at": "2026-12-17T03:02:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": ["service_health_verified", "model_catalog_readable", "hub_owner_boundary"],
+                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-ollama-acceptance-ref",
+            },
+            "vault": {
+                "component": "vault",
+                "test_id": "smoke-vault-001",
+                "executed_at": "2026-12-17T03:03:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": [
+                    "loopback_8443_only",
+                    "mtls_enforced",
+                    "monotonic_revocation_verified",
+                    "audit_log_append_only_verified",
+                ],
+                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-vault-m4-acceptance-ref",
+            },
+        }
+
         if shared_bundle:
             bundle_data = {
                 "bundle_id": "std030-m5-smoke-bundle-001",
-                "records": {
-                    "cpa": {
-                        "component": "cpa",
-                        "test_id": "smoke-cpa-001",
-                        "executed_at": "2026-12-17T03:01:00Z",
-                        "result": "PASS",
-                    },
-                    "ollama": {
-                        "component": "ollama",
-                        "test_id": "smoke-ollama-001",
-                        "executed_at": "2026-12-17T03:02:00Z",
-                        "result": "PASS",
-                    },
-                    "vault": {
-                        "component": "vault",
-                        "test_id": "smoke-vault-001",
-                        "executed_at": "2026-12-17T03:03:00Z",
-                        "result": "PASS",
-                    },
-                },
+                "records": copy.deepcopy(smoke_specs),
             }
             bundle_path = base / "smoke-bundle.json"
             bundle_path.write_text(json.dumps(bundle_data, indent=2), encoding="utf-8")
@@ -749,25 +907,23 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 "vault": {"status": "PASS", "evidence_ref": "evidence/std-030/m5/smoke-bundle.json#vault"},
             }
         else:
-            for comp, ts in (
-                ("cpa", "2026-12-17T03:01:00Z"),
-                ("ollama", "2026-12-17T03:02:00Z"),
-                ("vault", "2026-12-17T03:03:00Z"),
-            ):
+            for comp in ("cpa", "ollama", "vault"):
                 p = base / f"smoke-{comp}.json"
-                p.write_text(
-                    json.dumps(
-                        {
-                            "component": comp,
-                            "test_id": f"smoke-{comp}-001",
-                            "executed_at": ts,
-                            "result": "PASS",
-                        },
-                        indent=2,
-                    ),
-                    encoding="utf-8",
-                )
+                p.write_text(json.dumps(smoke_specs[comp], indent=2), encoding="utf-8")
                 digests[f"evidence/std-030/m5/smoke-{comp}.json"] = _sha(p)
+
+        # Controlled synthetic Owner approval entity (never auto-generated, full provenance + all 8 formal decisions)
+        approval_doc = {
+            "record_type": "SYNTHETIC_OWNER_APPROVAL_ENTITY",
+            "approver": "synthetic-owner-xiefeifeihu",
+            "approval_source": "synthetic-controlled-decision-ledger",
+            "approved_at": "2026-12-17T02:50:00Z",
+            "auto_generated": False,
+            "decisions": dict(snapshot["transition_criteria"]["owner_approvals"]),
+        }
+        appr_path = base / "owner-approvals.json"
+        appr_path.write_text(json.dumps(approval_doc, indent=2), encoding="utf-8")
+        digests["evidence/std-030/m5/owner-approvals.json"] = _sha(appr_path)
 
         supplement = None
         orig_m5_path = None
@@ -778,7 +934,9 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             orig_m5["transition_criteria"]["decoupling_tests"]["evidence_ref"] = ".artifacts/acceptance/Std-030/legacy.json"
             orig_m5_path = base / "original-m5-record.json"
             orig_m5_path.write_text(json.dumps(orig_m5, indent=2), encoding="utf-8")
-            canonical_snap = json.dumps(snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+            canonical_snap = json.dumps(
+                snapshot, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False
+            ).encode("utf-8")
             supplement = {
                 "record_type": "M5_APPEND_ONLY_SUPPLEMENT",
                 "original_m5_ref": "evidence/std-030/m5/original-m5-record.json",
@@ -791,7 +949,9 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                     "commit_sha": "79b89ee9b76913d46cda1b255003aa28a5aa41cc",
                 },
                 "owner_approval_traceability": {
-                    "original_approval_ref": "evidence/std-030/m5/original-m5-record.json#owner_approvals",
+                    "verification_mode": "LOCAL_CONTROLLED_REF",
+                    "original_approval_ref": "evidence/std-030/m5/owner-approvals.json",
+                    "original_approval_sha256": digests["evidence/std-030/m5/owner-approvals.json"],
                     "auto_generated": False,
                 },
                 "verification_snapshot_sha256": hashlib.sha256(canonical_snap).hexdigest(),
@@ -856,25 +1016,25 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             self.assertEqual(schema_only["physical_evidence_status"], "NOT_RUN")
             self.assertFalse(schema_only["overall_cutover_certified"])
 
-            # With full controlled evidence + matching SHA-256 + valid bridge listener: all PASS
+            # With full controlled evidence + matching SHA-256 + controlled approval + formal listener observation: all PASS
+            appr_trace = {
+                "verification_mode": "LOCAL_CONTROLLED_REF",
+                "original_approval_ref": "evidence/std-030/m5/owner-approvals.json",
+                "original_approval_sha256": digests["evidence/std-030/m5/owner-approvals.json"],
+                "auto_generated": False,
+            }
             full_ok = validate_cutover_evidence(
                 snapshot=snapshot,
                 evidence_root=evidence_root,
                 evidence_digests=digests,
-                listener_observations=[
-                    {
-                        "port": 18318,
-                        "process_name": "python.exe",
-                        "cmdline": "python D:\\Projects\\AI-Engineering-Hub\\scripts\\docker-inference-gateway.py --listen 18318",
-                        "forwarding_target": "127.0.0.1:18117",
-                        "is_ssh_tunnel": False,
-                    }
-                ],
+                approval_traceability=appr_trace,
+                listener_observations=self._make_valid_bridge_observation(),
             )
             self.assertEqual(full_ok["root_schema_status"], "PASS")
             self.assertEqual(full_ok["strict_gate_status"], "PASS")
             self.assertEqual(full_ok["physical_evidence_status"], "PASS")
             self.assertEqual(full_ok["listener_classification_status"], "PASS")
+            self.assertEqual(full_ok["formal_cutover_certification_status"], "PASS")
             self.assertTrue(full_ok["overall_cutover_certified"])
 
             # Single controlled bundle with distinct per-component `#cpa/#ollama/#vault` locators is ALLOWED
@@ -884,6 +1044,13 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 snapshot=snap_b,
                 evidence_root=evidence_root_bundle,
                 evidence_digests=digests_b,
+                approval_traceability={
+                    "verification_mode": "LOCAL_CONTROLLED_REF",
+                    "original_approval_ref": "evidence/std-030/m5/owner-approvals.json",
+                    "original_approval_sha256": digests_b["evidence/std-030/m5/owner-approvals.json"],
+                    "auto_generated": False,
+                },
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
             )
             self.assertTrue(bundle_ok["overall_cutover_certified"], bundle_ok["physical_evidence_errors"])
 
@@ -1123,17 +1290,20 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             )
             assert supplement is not None and orig_m5_path is not None
 
-            # Positive: original M5 remains untouched/immutable, supplement links original SHA-256 + verification snapshot
+            # Positive: original M5 remains untouched/immutable, supplement links original SHA-256 + verification snapshot + approval entity + listeners
             res_ok = validate_cutover_evidence(
                 snapshot=snap,
                 evidence_root=evidence_root,
                 evidence_digests=digests,
                 supplement_record=supplement,
                 original_m5_path=orig_m5_path,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
             )
             self.assertEqual(res_ok["root_schema_status"], "PASS")
             self.assertEqual(res_ok["strict_gate_status"], "PASS")
             self.assertEqual(res_ok["physical_evidence_status"], "PASS")
+            self.assertEqual(res_ok["listener_classification_status"], "PASS")
+            self.assertEqual(res_ok["formal_cutover_certification_status"], "PASS")
             self.assertTrue(res_ok["overall_cutover_certified"], res_ok["physical_evidence_errors"])
 
             # Negative 1: tampered original M5 SHA-256 MUST fail
@@ -1187,6 +1357,965 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             )
             self.assertEqual(res_commit["physical_evidence_status"], "FAIL")
             self.assertTrue(any("INVALID_CODE_IDENTITY" in e for e in res_commit["physical_evidence_errors"]))
+
+    def test_r01_to_r05_independent_reviewer_repro_regressions(self) -> None:
+        """Permanent regressions for R01–R05: each counterexample gets an isolated fixture with recomputed SHA-256 digests."""
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        def _sha_file(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        # R01: listener_observations omitted (None) -> listener_classification_status=NOT_RUN, overall_cutover_certified=False
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "r01"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            res = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supp,
+                original_m5_path=orig,
+                listener_observations=None,
+            )
+            self.assertEqual(res["listener_classification_status"], "NOT_RUN")
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["formal_cutover_certification_status"], "NOT_RUN")
+
+        # R02: supplement verification_snapshot_sha256='INVALID' -> rejected (never silently skipped!)
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "r02"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            supp["verification_snapshot_sha256"] = "INVALID"
+            res = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supp,
+                original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(
+                any("M5_VERIFICATION_SNAPSHOT_SHA256_INVALID" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R03: approval reference original_approval_ref='missing.json' -> rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "r03"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            supp["owner_approval_traceability"]["original_approval_ref"] = "missing.json"
+            res = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supp,
+                original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["approval_verification"]["approval_evidence_status"], "FAIL")
+            self.assertTrue(
+                any("APPROVAL_EVIDENCE_PATH_INVALID" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R04: CPA smoke result='FAIL', status='PASS' (with recomputed digest) -> rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "r04"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            cpa_file = ev_root / "evidence" / "std-030" / "m5" / "smoke-cpa.json"
+            cpa_data = json.loads(cpa_file.read_text(encoding="utf-8"))
+            cpa_data["result"] = "FAIL"
+            cpa_data["status"] = "PASS"
+            cpa_file.write_text(json.dumps(cpa_data, indent=2), encoding="utf-8")
+            new_sha = _sha_file(cpa_file)
+            digests["evidence/std-030/m5/smoke-cpa.json"] = new_sha
+            supp["evidence_sha256"]["evidence/std-030/m5/smoke-cpa.json"] = new_sha
+            res = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supp,
+                original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(
+                any("CONFLICTING_RESULT_AND_STATUS" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R05: duplicate T01 (first FAIL, second PASS, recomputed digest) -> rejected
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "r05"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            dec_file = ev_root / "evidence" / "std-030" / "m5" / "decoupling-t01-t10.json"
+            dec_data = json.loads(dec_file.read_text(encoding="utf-8"))
+            dec_data["cases"].insert(
+                0,
+                {
+                    "case_id": "T01",
+                    "test_id": "std030-decoupling-case-t01-failed-first",
+                    "executed_at": "2026-12-17T02:59:00Z",
+                    "result": "FAIL",
+                    "status": "FAIL",
+                },
+            )
+            dec_file.write_text(json.dumps(dec_data, indent=2), encoding="utf-8")
+            new_sha = _sha_file(dec_file)
+            digests["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+            supp["evidence_sha256"]["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+            res = validate_cutover_evidence(
+                snapshot=snap,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supp,
+                original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(
+                any("DECOUPLING_DUPLICATE_CASE_ID" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+    def test_f04_five_gate_verdicts_and_all_eight_listener_observation_states(self) -> None:
+        import subprocess
+        import sys
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "f04"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None and orig is not None
+
+            # 1. NOT_COLLECTED (None)
+            r1 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=None,
+            )
+            self.assertEqual(r1["listener_classification"]["observation_state"], "NOT_COLLECTED")
+            self.assertEqual(r1["listener_classification_status"], "NOT_RUN")
+            self.assertFalse(r1["overall_cutover_certified"])
+            for g in (
+                "ROOT_SCHEMA_VALIDATION",
+                "STRICT_SCHEMA_GATE",
+                "PHYSICAL_EVIDENCE_VALIDATION",
+                "LISTENER_CLASSIFICATION",
+                "FORMAL_CUTOVER_CERTIFICATION",
+            ):
+                self.assertIn(g, r1["gates"])
+
+            # 2. UNPROVEN_EMPTY_LIST (bare [] or dict with empty listeners lacking provenance)
+            for unproven in ([], {"listeners": []}):
+                with self.subTest(unproven=unproven):
+                    r2 = validate_cutover_evidence(
+                        snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                        supplement_record=supp, original_m5_path=orig, listener_observations=unproven,
+                    )
+                    self.assertEqual(r2["listener_classification"]["observation_state"], "UNPROVEN_EMPTY_LIST")
+                    self.assertEqual(r2["listener_classification_status"], "NOT_VERIFIABLE")
+                    self.assertFalse(r2["overall_cutover_certified"])
+
+            # 3. VERIFIED_ZERO_LISTENERS (proven complete zero-listener observation -> PASS & certified)
+            r3 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertEqual(r3["listener_classification"]["observation_state"], "VERIFIED_ZERO_LISTENERS")
+            self.assertTrue(r3["listener_classification"]["zero_legacy_listeners_verified"])
+            self.assertEqual(r3["listener_classification_status"], "PASS")
+            self.assertTrue(r3["overall_cutover_certified"], r3)
+
+            # 4. PARTIAL_COLLECTION (collection_status=PARTIAL or scan_scope missing 18318)
+            for partial_obs in (
+                self._make_listener_observation_envelope(listeners=[], collection_status="PARTIAL"),
+                self._make_listener_observation_envelope(listeners=[], scan_scope={"ports": [18317]}),
+                self._make_listener_observation_envelope(listeners=[], scan_scope={"ports": [18317, 18318], "scope_complete": False}),
+            ):
+                with self.subTest(partial=partial_obs):
+                    r4 = validate_cutover_evidence(
+                        snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                        supplement_record=supp, original_m5_path=orig, listener_observations=partial_obs,
+                    )
+                    self.assertEqual(r4["listener_classification"]["observation_state"], "PARTIAL_COLLECTION")
+                    self.assertEqual(r4["listener_classification_status"], "NOT_VERIFIABLE")
+                    self.assertFalse(r4["overall_cutover_certified"])
+
+            # 5. COLLECTION_FAILED
+            r5 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[], collection_status="FAILED"),
+            )
+            self.assertEqual(r5["listener_classification"]["observation_state"], "COLLECTION_FAILED")
+            self.assertEqual(r5["listener_classification_status"], "FAIL")
+            self.assertFalse(r5["overall_cutover_certified"])
+
+            # 6. VERIFIED_LEGACY_DOCKER_BRIDGE
+            r6 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_valid_bridge_observation(),
+            )
+            self.assertEqual(r6["listener_classification"]["observation_state"], "VERIFIED_LEGACY_DOCKER_BRIDGE")
+            self.assertEqual(r6["listener_classification_status"], "PASS")
+            self.assertTrue(r6["overall_cutover_certified"])
+
+            # 7. CONFIRMED_SSH_TUNNEL
+            r7 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(
+                    listeners=[{
+                        "port": 18317,
+                        "process_name": "ssh.exe",
+                        "cmdline": "ssh -N -L 18317:127.0.0.1:8317 user@remote",
+                        "forwarding_target": "remote:8317",
+                        "is_ssh_tunnel": True,
+                    }]
+                ),
+            )
+            self.assertEqual(r7["listener_classification"]["observation_state"], "CONFIRMED_SSH_TUNNEL")
+            self.assertEqual(r7["listener_classification_status"], "FAIL")
+            self.assertFalse(r7["overall_cutover_certified"])
+
+            # 8. UNVERIFIED_OR_INVALID_TARGET (18318 -> 18317 retired mapping)
+            r8 = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(
+                    listeners=[{
+                        "port": 18318,
+                        "process_name": "python.exe",
+                        "cmdline": "python docker-inference-gateway.py --listen 18318",
+                        "forwarding_target": "127.0.0.1:18317",
+                        "is_ssh_tunnel": False,
+                    }]
+                ),
+            )
+            self.assertEqual(r8["listener_classification"]["observation_state"], "UNVERIFIED_OR_INVALID_TARGET")
+            self.assertEqual(r8["listener_classification_status"], "FAIL")
+            self.assertFalse(r8["overall_cutover_certified"])
+
+            # CLI verification: schema precheck never claims formal certification; formal CLI fails without listeners; passes with complete evidence
+            snap_file = Path(tmp) / "snap.json"
+            supp_file = Path(tmp) / "supp.json"
+            list_file = Path(tmp) / "listeners.json"
+            snap_file.write_text(json.dumps(snap), encoding="utf-8")
+            supp_file.write_text(json.dumps(supp), encoding="utf-8")
+            list_file.write_text(json.dumps(self._make_listener_observation_envelope(listeners=[])), encoding="utf-8")
+
+            p_pre = subprocess.run(
+                [sys.executable, str(ROOT / "tools" / "validate_shared_infra_cutover.py"), str(snap_file), "--schema-precheck-only", "--json"],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(p_pre.returncode, 0, p_pre.stderr)
+            pre_data = json.loads(p_pre.stdout)
+            self.assertTrue(pre_data["schema_precheck_passed"])
+            self.assertFalse(pre_data["overall_cutover_certified"])
+
+            p_nolist = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "tools" / "validate_shared_infra_cutover.py"), str(snap_file),
+                    "--evidence-root", str(ev_root), "--supplement", str(supp_file), "--original-m5", str(orig), "--json",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertNotEqual(p_nolist.returncode, 0)
+            self.assertFalse(json.loads(p_nolist.stdout)["overall_cutover_certified"])
+
+            p_ok = subprocess.run(
+                [
+                    sys.executable, str(ROOT / "tools" / "validate_shared_infra_cutover.py"), str(snap_file),
+                    "--evidence-root", str(ev_root), "--supplement", str(supp_file), "--original-m5", str(orig),
+                    "--listeners-json", str(list_file), "--json",
+                ],
+                capture_output=True, text=True, encoding="utf-8",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            self.assertTrue(json.loads(p_ok.stdout)["overall_cutover_certified"])
+
+    def test_f05_result_status_conflict_matrix_duplicates_and_controlled_retries(self) -> None:
+        from tools.validate_shared_infra_cutover import (
+            evaluate_result_status_pair,
+            validate_cutover_evidence,
+        )
+
+        # Direct matrix check for evaluate_result_status_pair
+        self.assertTrue(evaluate_result_status_pair({"result": "PASS", "status": "PASS"}, "X")[0])
+        bad_pairs = [
+            {"result": "FAIL", "status": "PASS"},
+            {"result": "PASS", "status": "FAIL"},
+            {"result": "BLOCK", "status": "PASS"},
+            {"result": "PASS", "status": "SKIPPED"},
+            {"result": "UNKNOWN", "status": "PASS"},
+            {},
+            {"result": None, "status": "PASS"},
+            {"result": "", "status": "PASS"},
+            {"result": "   ", "status": "PASS"},
+            {"result": True, "status": "PASS"},
+            {"result": 200, "status": "PASS"},
+            {"result": ["PASS"], "status": "PASS"},
+            {"result": "PASS", "status": None},
+            {"result": "PASS", "status": ""},
+        ]
+        for pair in bad_pairs:
+            with self.subTest(pair=pair):
+                ok, _, errs = evaluate_result_status_pair(pair, "MATRIX")
+                self.assertFalse(ok)
+                self.assertTrue(errs)
+
+        # End-to-end check across suite, case, and component layers + duplicate orderings + controlled retries
+        def _sha_file(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        for layer in ("suite", "case", "component"):
+            for pair in (
+                {"result": "FAIL", "status": "PASS"},
+                {"result": "PASS", "status": "FAIL"},
+                {"result": "BLOCK", "status": "PASS"},
+                {"result": "PASS", "status": "SKIPPED"},
+                {"result": "UNKNOWN", "status": "PASS"},
+            ):
+                with self.subTest(layer=layer, pair=pair), tempfile.TemporaryDirectory() as tmp:
+                    ev_root = Path(tmp) / "f05"
+                    snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+                    assert supp is not None
+                    if layer in ("suite", "case"):
+                        target_rel = "evidence/std-030/m5/decoupling-t01-t10.json"
+                        f = ev_root / target_rel
+                        data = json.loads(f.read_text(encoding="utf-8"))
+                        if layer == "suite":
+                            data.update(pair)
+                        else:
+                            data["cases"][0].update(pair)
+                        f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    else:
+                        target_rel = "evidence/std-030/m5/smoke-cpa.json"
+                        f = ev_root / target_rel
+                        data = json.loads(f.read_text(encoding="utf-8"))
+                        data.update(pair)
+                        f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                    new_sha = _sha_file(f)
+                    digests[target_rel] = new_sha
+                    supp["evidence_sha256"][target_rel] = new_sha
+                    res = validate_cutover_evidence(
+                        snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                        supplement_record=supp, original_m5_path=orig,
+                        listener_observations=self._make_listener_observation_envelope(listeners=[]),
+                    )
+                    self.assertFalse(res["overall_cutover_certified"])
+                    self.assertEqual(res["physical_evidence_status"], "FAIL")
+
+        # Duplicate T01 in BOTH orders (FAIL->PASS and PASS->FAIL and PASS->PASS) MUST all be rejected
+        for dup_order in (("FAIL", "PASS"), ("PASS", "FAIL"), ("PASS", "PASS")):
+            with self.subTest(dup_order=dup_order), tempfile.TemporaryDirectory() as tmp:
+                ev_root = Path(tmp) / "dup"
+                snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+                assert supp is not None
+                f = ev_root / "evidence" / "std-030" / "m5" / "decoupling-t01-t10.json"
+                data = json.loads(f.read_text(encoding="utf-8"))
+                data["cases"][0]["result"] = dup_order[0]
+                data["cases"][0]["status"] = dup_order[0]
+                data["cases"].append({
+                    "case_id": "T01",
+                    "test_id": "std030-decoupling-case-t01-dup",
+                    "executed_at": "2026-12-17T03:00:30Z",
+                    "result": dup_order[1],
+                    "status": dup_order[1],
+                })
+                f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                new_sha = _sha_file(f)
+                digests["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+                supp["evidence_sha256"]["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+                res = validate_cutover_evidence(
+                    snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                    supplement_record=supp, original_m5_path=orig,
+                    listener_observations=self._make_listener_observation_envelope(listeners=[]),
+                )
+                self.assertFalse(res["overall_cutover_certified"])
+                self.assertTrue(any("DECOUPLING_DUPLICATE_CASE_ID" in e for e in res["physical_evidence_errors"]))
+
+        # Controlled retry inside unique T01: FAIL->PASS passes; PASS->FAIL with top-level PASS fails
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "retry_ok"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            f = ev_root / "evidence" / "std-030" / "m5" / "decoupling-t01-t10.json"
+            data = json.loads(f.read_text(encoding="utf-8"))
+            data["cases"][0]["retry_policy"] = "LATEST_ATTEMPT_AUTHORITATIVE"
+            data["cases"][0]["attempts"] = [
+                {"attempt": 1, "test_id": "t01-a1", "executed_at": "2026-12-17T02:58:00Z", "result": "FAIL", "status": "FAIL"},
+                {"attempt": 2, "test_id": "t01-a2", "executed_at": "2026-12-17T03:00:00Z", "result": "PASS", "status": "PASS"},
+            ]
+            f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            new_sha = _sha_file(f)
+            digests["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+            supp["evidence_sha256"]["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha
+            res_ok = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertTrue(res_ok["overall_cutover_certified"], res_ok["physical_evidence_errors"])
+
+            # Flip attempts so latest is FAIL while top-level claims PASS -> MUST FAIL
+            data["cases"][0]["attempts"][0]["result"] = "PASS"
+            data["cases"][0]["attempts"][0]["status"] = "PASS"
+            data["cases"][0]["attempts"][1]["result"] = "FAIL"
+            data["cases"][0]["attempts"][1]["status"] = "FAIL"
+            f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+            new_sha2 = _sha_file(f)
+            digests["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha2
+            supp["evidence_sha256"]["evidence/std-030/m5/decoupling-t01-t10.json"] = new_sha2
+            res_bad = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(listeners=[]),
+            )
+            self.assertFalse(res_bad["overall_cutover_certified"])
+            self.assertTrue(any("DECOUPLING_RETRY_FINAL_CONTRADICTION" in e for e in res_bad["physical_evidence_errors"]))
+
+    def test_f06_sha256_classification_conflicts_and_approval_entity_verification(self) -> None:
+        from tools.validate_shared_infra_cutover import (
+            canonical_json_sha256,
+            classify_sha256,
+            validate_cutover_evidence,
+        )
+
+        # SHA-256 4-way classification
+        self.assertEqual(classify_sha256(None), ("MISSING", None))
+        self.assertEqual(classify_sha256("INVALID"), ("INVALID", None))
+        self.assertEqual(classify_sha256("0" * 63), ("INVALID", None))
+        self.assertEqual(classify_sha256(12345), ("INVALID", None))
+        self.assertEqual(classify_sha256("sha256:" + "A" * 64), ("VALID", "a" * 64))
+        self.assertEqual(canonical_json_sha256({"b": 1, "a": 2}), canonical_json_sha256({"a": 2, "b": 1}))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "f06"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None and orig is not None
+            zero_obs = self._make_listener_observation_envelope(listeners=[])
+
+            # 1. Missing verification_snapshot_sha256 MUST fail
+            supp_missing_snap = copy.deepcopy(supp)
+            del supp_missing_snap["verification_snapshot_sha256"]
+            r_miss = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp_missing_snap, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(r_miss["overall_cutover_certified"])
+            self.assertEqual(r_miss["supplement_verification"]["verification_snapshot_sha256_state"], "MISSING")
+
+            # 2. Valid-format but mismatched verification_snapshot_sha256 MUST fail
+            supp_mismatch = copy.deepcopy(supp)
+            supp_mismatch["verification_snapshot_sha256"] = "e" * 64
+            r_mm = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp_mismatch, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(r_mm["overall_cutover_certified"])
+            self.assertEqual(r_mm["supplement_verification"]["verification_snapshot_sha256_state"], "VALID_MISMATCH")
+
+            # 3. Conflicting digests between evidence_digests and supplement.evidence_sha256 MUST fail (no silent overwrite!)
+            conflict_digests = dict(digests)
+            conflict_digests["evidence/std-030/m5/smoke-cpa.json"] = "1" * 64
+            r_conf = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=conflict_digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(r_conf["overall_cutover_certified"])
+            self.assertTrue(any("EVIDENCE_DIGEST_CONFLICT" in e for e in r_conf["physical_evidence_errors"]))
+
+            # 4. External approval ref WITHOUT trusted_export_ref -> NOT_VERIFIABLE, not certified
+            supp_ext_unv = copy.deepcopy(supp)
+            supp_ext_unv["owner_approval_traceability"] = {
+                "original_approval_ref": "approval://external-system/decisions/m5-001",
+                "auto_generated": False,
+            }
+            r_ext_unv = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp_ext_unv, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(r_ext_unv["overall_cutover_certified"])
+            self.assertTrue(r_ext_unv["approval_verification"]["approval_ref_declared"])
+            self.assertEqual(r_ext_unv["approval_verification"]["approval_evidence_status"], "NOT_VERIFIABLE")
+
+            # 5. External approval ref WITH controlled trusted_export_ref -> VERIFIED & certified
+            ext_export = {
+                "record_type": "EXTERNAL_APPROVAL_TRUSTED_EXPORT",
+                "external_source": "synthetic-governance-ledger",
+                "approver": "synthetic-owner-xiefeifeihu",
+                "exported_at": "2026-12-17T03:04:30Z",
+                "approved_at": "2026-12-17T02:50:00Z",
+                "auto_generated": False,
+                "decisions": dict(snap["transition_criteria"]["owner_approvals"]),
+            }
+            ext_file = ev_root / "evidence" / "std-030" / "m5" / "external-approval-export.json"
+            ext_file.write_text(json.dumps(ext_export, indent=2), encoding="utf-8")
+            ext_sha = hashlib.sha256(ext_file.read_bytes()).hexdigest()
+            supp_ext_ok = copy.deepcopy(supp)
+            supp_ext_ok["owner_approval_traceability"] = {
+                "verification_mode": "EXTERNAL_TRUSTED_EXPORT",
+                "original_approval_ref": "approval://external-system/decisions/m5-001",
+                "trusted_export_ref": "evidence/std-030/m5/external-approval-export.json",
+                "trusted_export_sha256": ext_sha,
+                "auto_generated": False,
+            }
+            r_ext_ok = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp_ext_ok, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertTrue(r_ext_ok["overall_cutover_certified"], r_ext_ok["physical_evidence_errors"])
+            self.assertEqual(r_ext_ok["approval_verification"]["approval_evidence_status"], "VERIFIED")
+
+            # 6. Local approval file missing provenance metadata (e.g. bare snapshot without approver/source) -> NOT_VERIFIABLE
+            supp_bare = copy.deepcopy(supp)
+            supp_bare["owner_approval_traceability"] = {
+                "verification_mode": "LOCAL_CONTROLLED_REF",
+                "original_approval_ref": "evidence/std-030/m5/original-m5-record.json#owner_approvals",
+                "auto_generated": False,
+            }
+            r_bare = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp_bare, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(r_bare["overall_cutover_certified"])
+            self.assertEqual(r_bare["approval_verification"]["approval_evidence_status"], "NOT_VERIFIABLE")
+
+    def test_f07_docker_bridge_lifecycle_retired_18318_to_18317_and_zero_listener_terminal_state(self) -> None:
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        mod = self._load_check_shared_inference()
+
+        # 1. Retired 18318 -> 18317 mapping MUST be rejected across all loopback representations
+        for bad_retired in ("127.0.0.1:18317", "localhost:18317", "[::1]:18317", "http://127.0.0.1:18317"):
+            with self.subTest(retired_target=bad_retired):
+                cls, reason = mod.classify_port_18318_binding(
+                    port=18318,
+                    process_name="python.exe",
+                    cmdline="python docker-inference-gateway.py --listen 18318",
+                    forwarding_target=bad_retired,
+                    is_ssh_tunnel=False,
+                )
+                self.assertEqual(cls, "UNVERIFIED_SOURCE")
+                self.assertIn("RETIRED_TUNNEL_FORWARDING_TARGET", reason)
+
+        # 2. Hub candidate bridge script (hub-docker-inference-gateway.py) on 8317/11434 with zero 18317/18318 listeners passes!
+        hub_candidate_obs = self._make_listener_observation_envelope(
+            listeners=[
+                {
+                    "port": 8317,
+                    "process_name": "python3",
+                    "cmdline": "python3 ops/infra/hub-docker-inference-gateway.py",
+                    "forwarding_target": "127.0.0.1:18117",
+                    "is_ssh_tunnel": False,
+                },
+                {
+                    "port": 11434,
+                    "process_name": "python3",
+                    "cmdline": "python3 ops/infra/hub-docker-inference-gateway.py",
+                    "forwarding_target": "127.0.0.1:11434",
+                    "is_ssh_tunnel": False,
+                },
+            ]
+        )
+        ev_hub = mod.evaluate_listener_observation_evidence(hub_candidate_obs)
+        self.assertEqual(ev_hub["status"], "PASS")
+        self.assertEqual(ev_hub["observation_state"], "VERIFIED_ZERO_LISTENERS")
+        self.assertTrue(ev_hub["zero_legacy_listeners_verified"])
+
+        # 3. Hub candidate bridge illegally bound on retired 18318 is rejected (only legacy docker-inference-gateway.py allowed on 18318)
+        bad_hub_on_18318 = self._make_listener_observation_envelope(
+            listeners=[{
+                "port": 18318,
+                "process_name": "python3",
+                "cmdline": "python3 ops/infra/hub-docker-inference-gateway.py",
+                "forwarding_target": "127.0.0.1:18117",
+                "is_ssh_tunnel": False,
+            }]
+        )
+        ev_bad_hub = mod.evaluate_listener_observation_evidence(bad_hub_on_18318)
+        self.assertEqual(ev_bad_hub["status"], "FAIL")
+        self.assertEqual(ev_bad_hub["observation_state"], "UNVERIFIED_OR_INVALID_TARGET")
+
+        # 4. Full cutover certification passes with Hub candidate bridge (no 18318 restored!) and with pure zero-listener terminal state
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "f07"
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            for label, obs in (
+                ("zero_listener_terminal", self._make_listener_observation_envelope(listeners=[])),
+                ("hub_candidate_8317_11434", hub_candidate_obs),
+                ("legacy_verified_18318_bridge", self._make_valid_bridge_observation()),
+            ):
+                with self.subTest(bridge_case=label):
+                    res = validate_cutover_evidence(
+                        snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                        supplement_record=supp, original_m5_path=orig, listener_observations=obs,
+                    )
+                    self.assertTrue(res["overall_cutover_certified"], f"{label}: {res}")
+
+    def test_cross_repo_8_plus_2_append_only_joint_evidence_matrix(self) -> None:
+        """All 8 required synthetic scenarios for cross-repo Hub (8) + AI-KB (2) append-only T01-T10 joint evidence."""
+        from tools.validate_shared_infra_cutover import (
+            canonical_json_sha256,
+            merge_cross_repo_decoupling_evidence,
+            validate_cutover_evidence,
+        )
+
+        HUB_COMMIT = "affa3cb442b8afedc32e311998d796de5a26fe6a"
+        AIKB_COMMIT = "b9748d47550d53bd57630b35a7abfd31167976cd"
+        HUB_CASES = ["T01", "T03", "T05", "T06", "T07", "T08", "T09", "T10"]
+        AIKB_CASES = ["T02", "T04"]
+
+        def _build_joint_fixture(
+            ev_root: Path,
+            *,
+            hub_case_ids: list[str] = HUB_CASES,
+            aikb_case_ids: list[str] | None = AIKB_CASES,
+            aikb_case_results: dict[str, str] | None = None,
+            hub_runtime_config: dict | None = None,
+            aikb_runtime_config: dict | None = None,
+            historical_evidence_status: str = "NOT_FOUND",
+            retroactive_backfill_claimed: bool = False,
+            use_merger: bool = True,
+        ):
+            snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+            assert supp is not None
+            base = ev_root / "evidence" / "std-030" / "m5"
+
+            def _sha(p: Path) -> str:
+                return hashlib.sha256(p.read_bytes()).hexdigest()
+
+            hub_payload = {
+                "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+                "commit_sha": HUB_COMMIT,
+                "executed_at": "2026-12-17T10:00:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "runtime_config": hub_runtime_config or {
+                    "ownership_state": "EFFECTIVE",
+                    "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                    "vault_endpoint": "https://127.0.0.1:8443",
+                    "standards_contract_version": "3.2.0",
+                    "config_epoch": "epoch-2026-12-17",
+                },
+                "cases": [
+                    {
+                        "case_id": cid,
+                        "test_id": f"hub-decoupling-{cid.lower()}",
+                        "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+                        "commit_sha": HUB_COMMIT,
+                        "executed_at": "2026-12-17T10:00:00Z",
+                        "result": "PASS",
+                        "status": "PASS",
+                    }
+                    for cid in hub_case_ids
+                ],
+            }
+            hub_file = base / "hub-decoupling-8.json"
+            hub_file.write_text(json.dumps(hub_payload, indent=2), encoding="utf-8")
+            hub_sha = _sha(hub_file)
+            digests["evidence/std-030/m5/hub-decoupling-8.json"] = hub_sha
+
+            src_descs = [
+                {
+                    "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+                    "commit_sha": HUB_COMMIT,
+                    "executed_at": "2026-12-17T10:00:00Z",
+                    "evidence_ref": "evidence/std-030/m5/hub-decoupling-8.json",
+                    "sha256": hub_sha,
+                }
+            ]
+
+            aikb_file = None
+            if aikb_case_ids is not None:
+                res_map = aikb_case_results or {}
+                aikb_payload = {
+                    "source_repo": "xiefeifeihu/AI-KB",
+                    "commit_sha": AIKB_COMMIT,
+                    "executed_at": "2026-12-17T11:30:00Z",
+                    "result": "PASS",
+                    "status": "PASS",
+                    "runtime_config": aikb_runtime_config or {
+                        "ownership_state": "EFFECTIVE",
+                        "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                        "vault_endpoint": "https://127.0.0.1:8443",
+                        "standards_contract_version": "3.2.0",
+                        "config_epoch": "epoch-2026-12-17",
+                    },
+                    "cases": [
+                        {
+                            "case_id": cid,
+                            "test_id": f"aikb-decoupling-{cid.lower()}",
+                            "source_repo": "xiefeifeihu/AI-KB",
+                            "commit_sha": AIKB_COMMIT,
+                            "executed_at": "2026-12-17T11:30:00Z",
+                            "result": res_map.get(cid, "PASS"),
+                            "status": res_map.get(cid, "PASS"),
+                        }
+                        for cid in aikb_case_ids
+                    ],
+                }
+                aikb_file = base / "aikb-decoupling-2.json"
+                aikb_file.write_text(json.dumps(aikb_payload, indent=2), encoding="utf-8")
+                aikb_sha = _sha(aikb_file)
+                digests["evidence/std-030/m5/aikb-decoupling-2.json"] = aikb_sha
+                src_descs.append(
+                    {
+                        "source_repo": "xiefeifeihu/AI-KB",
+                        "commit_sha": AIKB_COMMIT,
+                        "executed_at": "2026-12-17T11:30:00Z",
+                        "evidence_ref": "evidence/std-030/m5/aikb-decoupling-2.json",
+                        "sha256": aikb_sha,
+                    }
+                )
+
+            if use_merger:
+                joint_doc = merge_cross_repo_decoupling_evidence(
+                    evidence_root=ev_root,
+                    source_descriptors=src_descs,
+                    historical_evidence_status=historical_evidence_status,
+                    retroactive_backfill_claimed=retroactive_backfill_claimed,
+                )
+            else:
+                joint_doc = {
+                    "record_type": "CROSS_REPO_JOINT_DECOUPLING_EVIDENCE",
+                    "suite_id": "shared-infra-decoupling-t01-t10",
+                    "executed_at": "2026-12-17T11:35:00Z",
+                    "result": "PASS",
+                    "status": "PASS",
+                    "historical_evidence_status": historical_evidence_status,
+                    "retroactive_backfill_claimed": retroactive_backfill_claimed,
+                    "sources": src_descs,
+                }
+
+            joint_file = base / "decoupling-joint-8plus2.json"
+            joint_file.write_text(json.dumps(joint_doc, indent=2), encoding="utf-8")
+            joint_sha = _sha(joint_file)
+            digests["evidence/std-030/m5/decoupling-joint-8plus2.json"] = joint_sha
+            snap["transition_criteria"]["decoupling_tests"]["evidence_ref"] = "evidence/std-030/m5/decoupling-joint-8plus2.json"
+            supp["verification_snapshot_sha256"] = canonical_json_sha256(snap)
+            supp["evidence_sha256"] = dict(digests)
+            return snap, digests, supp, orig, hub_file, aikb_file, joint_file
+
+        zero_obs = self._make_listener_observation_envelope(listeners=[])
+
+        # Scenario 1 & 7: 8+2 complete legal joint evidence + historical_evidence_status=NOT_FOUND (distinct commits & times!)
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s1"
+            snap, digests, supp, orig, hub_f, aikb_f, _ = _build_joint_fixture(ev_root, historical_evidence_status="NOT_FOUND")
+            hub_bytes_before = hub_f.read_bytes()
+            aikb_bytes_before = aikb_f.read_bytes()
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertTrue(res["overall_cutover_certified"], res["physical_evidence_errors"])
+            self.assertEqual(res["decoupling_verification"]["mode"], "CROSS_REPO_JOINT")
+            self.assertEqual(res["decoupling_verification"]["historical_evidence_status"], "NOT_FOUND")
+            self.assertEqual(res["decoupling_verification"]["current_reverification_status"], "PASS")
+            self.assertEqual(
+                res["decoupling_verification"]["applicability_scope"]["distinct_commits"],
+                {"xiefeifeihu/AI-Engineering-Hub": HUB_COMMIT, "xiefeifeihu/AI-KB": AIKB_COMMIT},
+            )
+            # Original Hub and AI-KB files remain untouched
+            self.assertEqual(hub_f.read_bytes(), hub_bytes_before)
+            self.assertEqual(aikb_f.read_bytes(), aikb_bytes_before)
+
+        # Scenario 7b: historical_evidence_status=NOT_FOUND with retroactive_backfill_claimed=True MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s7b"
+            snap, digests, supp, orig, _, _, _ = _build_joint_fixture(
+                ev_root, historical_evidence_status="NOT_FOUND", retroactive_backfill_claimed=True
+            )
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("RETROACTIVE_BACKFILL_FORBIDDEN" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 2: 8+0 missing T02/T04 MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s2"
+            snap, digests, supp, orig, _, _, _ = _build_joint_fixture(ev_root, aikb_case_ids=None, use_merger=False)
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("DECOUPLING_CASE_MISSING: T02" in e for e in res["physical_evidence_errors"]))
+            self.assertTrue(any("DECOUPLING_CASE_MISSING: T04" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 3: 8+2 duplicate case ID across sources (AI-KB also reports T01) MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s3"
+            snap, digests, supp, orig, _, _, _ = _build_joint_fixture(
+                ev_root, aikb_case_ids=["T01", "T02", "T04"], use_merger=False
+            )
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("CROSS_REPO_DUPLICATE_CASE_ACROSS_SOURCES" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 4: Same case contradictory results across repos (Hub T01=PASS, AI-KB T01=FAIL) MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s4"
+            snap, digests, supp, orig, _, _, _ = _build_joint_fixture(
+                ev_root, aikb_case_ids=["T01", "T02", "T04"], aikb_case_results={"T01": "FAIL"}, use_merger=False
+            )
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("CROSS_REPO_CONFLICTING_CASE_RESULT" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 5: Source repo or Commit mismatch between descriptor and file MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s5"
+            snap, digests, supp, orig, _, _, joint_f = _build_joint_fixture(ev_root)
+            jdata = json.loads(joint_f.read_text(encoding="utf-8"))
+            jdata["sources"][1]["commit_sha"] = "1" * 40  # Contradicts AI-KB source file commit
+            joint_f.write_text(json.dumps(jdata, indent=2), encoding="utf-8")
+            jsha = hashlib.sha256(joint_f.read_bytes()).hexdigest()
+            digests["evidence/std-030/m5/decoupling-joint-8plus2.json"] = jsha
+            supp["evidence_sha256"]["evidence/std-030/m5/decoupling-joint-8plus2.json"] = jsha
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("CROSS_REPO_SOURCE_COMMIT_MISMATCH" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 6: One repo's digest corrupted MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "s6"
+            snap, digests, supp, orig, _, aikb_f, _ = _build_joint_fixture(ev_root)
+            assert aikb_f is not None
+            aikb_f.write_text(aikb_f.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+            res = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(any("CROSS_REPO_SOURCE_SHA256_MISMATCH" in e for e in res["physical_evidence_errors"]))
+
+        # Scenario 8: Partial cases based on incompatible runtime config MUST FAIL
+        for bad_cfg_name, bad_cfg in (
+            ("conflicting_epoch", {"ownership_state": "EFFECTIVE", "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1", "config_epoch": "epoch-stale-v1"}),
+            ("deprecated_cpa_tunnel", {"ownership_state": "EFFECTIVE", "cloud_cpa_endpoint": "http://127.0.0.1:18317/v1", "config_epoch": "epoch-2026-12-17"}),
+            ("explicit_incompatible", {"config_compatible": False, "config_epoch": "epoch-2026-12-17"}),
+        ):
+            with self.subTest(bad_runtime_cfg=bad_cfg_name), tempfile.TemporaryDirectory() as tmp:
+                ev_root = Path(tmp) / f"s8_{bad_cfg_name}"
+                snap, digests, supp, orig, _, _, _ = _build_joint_fixture(ev_root, aikb_runtime_config=bad_cfg)
+                res = validate_cutover_evidence(
+                    snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                    supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+                )
+                self.assertFalse(res["overall_cutover_certified"])
+                self.assertTrue(
+                    any("CROSS_REPO_INCOMPATIBLE_RUNTIME_CONFIG" in e for e in res["physical_evidence_errors"]),
+                    res["physical_evidence_errors"],
+                )
+
+    def test_component_smoke_proof_scope_reachability_vs_invariants(self) -> None:
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        zero_obs = self._make_listener_observation_envelope(listeners=[])
+
+        overclaim_and_insufficient_cases = [
+            (
+                "cpa_401_overclaim",
+                "cpa",
+                {
+                    "http_status": 401,
+                    "authorized_inference_verified": True,
+                    "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                    "checked_invariants": ["http_401"],
+                },
+                "SMOKE_OVERCLAIM_HTTP_401_NOT_AUTHORIZED_INFERENCE",
+            ),
+            (
+                "cpa_basic_reachability_only",
+                "cpa",
+                {
+                    "http_status": 401,
+                    "verification_level": "BASIC_REACHABILITY",
+                    "checked_invariants": ["http_401"],
+                },
+                "SMOKE_BASIC_REACHABILITY_INSUFFICIENT_FOR_CERTIFICATION",
+            ),
+            (
+                "ollama_tags_200_overclaim_inference",
+                "ollama",
+                {
+                    "probe_endpoint": "/api/tags",
+                    "http_status": 200,
+                    "inference_verified": True,
+                    "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                    "checked_invariants": ["model_catalog_readable"],
+                },
+                "SMOKE_OVERCLAIM_TAGS_200_NOT_INFERENCE",
+            ),
+            (
+                "vault_tcp_systemd_overclaim_invariants",
+                "vault",
+                {
+                    "invariants_verified": True,
+                    "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                    "checked_invariants": ["tcp_connect", "systemd_active"],
+                },
+                "SMOKE_OVERCLAIM_LIVENESS_NOT_VAULT_INVARIANTS",
+            ),
+            (
+                "vault_missing_revocation_and_audit",
+                "vault",
+                {
+                    "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                    "checked_invariants": ["mtls_enforced"],
+                },
+                "SMOKE_VAULT_INVARIANTS_INCOMPLETE",
+            ),
+        ]
+
+        for label, comp, overrides, expected_err in overclaim_and_insufficient_cases:
+            with self.subTest(smoke_scope_case=label), tempfile.TemporaryDirectory() as tmp:
+                ev_root = Path(tmp) / label
+                snap, digests, supp, orig = self._write_synthetic_cutover_fixture(ev_root, include_supplement=True)
+                assert supp is not None
+                rel = f"evidence/std-030/m5/smoke-{comp}.json"
+                f = ev_root / rel
+                data = json.loads(f.read_text(encoding="utf-8"))
+                data.update(overrides)
+                f.write_text(json.dumps(data, indent=2), encoding="utf-8")
+                new_sha = hashlib.sha256(f.read_bytes()).hexdigest()
+                digests[rel] = new_sha
+                supp["evidence_sha256"][rel] = new_sha
+                res = validate_cutover_evidence(
+                    snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                    supplement_record=supp, original_m5_path=orig, listener_observations=zero_obs,
+                )
+                self.assertFalse(res["overall_cutover_certified"])
+                self.assertTrue(
+                    any(expected_err in e for e in res["physical_evidence_errors"]),
+                    f"{label}: expected {expected_err}, got {res['physical_evidence_errors']}",
+                )
 
 
 if __name__ == "__main__":

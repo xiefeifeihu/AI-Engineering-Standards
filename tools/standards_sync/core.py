@@ -1037,19 +1037,12 @@ def verify_project_lock(
             remote_peeled = remote_tag_refs.get(f"refs/tags/{tag}^{{}}")
             if not remote_tag_object or not remote_peeled:
                 return {
-                    "status": "NOT_VERIFIABLE",
-                    "remote_latest_status": "NOT_VERIFIABLE",
-                    "offline_verified_lock": True,
-                    "self_ci_deadlock_bypass": True,
-                    "prior_tag_ci_status": "FAIL",
-                    "prior_tag_ci_run_id": remote_info.get("ci_run_id"),
-                    "prior_tag_ci_reason": reason_str,
+                    "status": "BLOCK",
+                    "remote_latest_status": "BLOCK",
                     "lock": lock,
-                    "errors": [],
-                    "note": (
-                        f"Self-repository exact lock verified locally; remote Tag {tag} could not be resolved "
-                        "and prior Tag main CI failure does not deadlock Standards self-verification."
-                    ),
+                    "errors": [
+                        f"REMOTE_LOCK_TAG_MISSING_OR_UNANNOTATED: Locked Tag {tag} does not exist as an annotated tag on official remote"
+                    ],
                 }
             if remote_tag_object != tag_obj_sha or remote_peeled != peeled_commit:
                 return {
@@ -1082,6 +1075,28 @@ def verify_project_lock(
         }
 
     if remote_latest_status == "NOT_VERIFIABLE":
+        remote_tag_refs = remote_info.get("tag_refs") or {}
+        if remote_tag_refs:
+            remote_tag_object = remote_tag_refs.get(f"refs/tags/{tag}")
+            remote_peeled = remote_tag_refs.get(f"refs/tags/{tag}^{{}}")
+            if not remote_tag_object or not remote_peeled:
+                return {
+                    "status": "BLOCK",
+                    "remote_latest_status": "BLOCK",
+                    "lock": lock,
+                    "errors": [
+                        f"REMOTE_LOCK_TAG_MISSING_OR_UNANNOTATED: Locked Tag {tag} does not exist as an annotated tag on remote"
+                    ],
+                }
+            if remote_tag_object != tag_obj_sha or remote_peeled != peeled_commit:
+                return {
+                    "status": "BLOCK",
+                    "remote_latest_status": "BLOCK",
+                    "lock": lock,
+                    "errors": [
+                        f"REMOTE_LOCK_TAG_MISMATCH: Remote Tag {tag} does not match the locked tag_object_sha/peeled_commit"
+                    ],
+                }
         return {
             "status": "NOT_VERIFIABLE",
             "remote_latest_status": "NOT_VERIFIABLE",
@@ -1099,6 +1114,15 @@ def verify_project_lock(
         remote_tag_object = remote_tag_refs.get(f"refs/tags/{tag}")
         remote_peeled = remote_tag_refs.get(f"refs/tags/{tag}^{{}}")
     if not remote_tag_object or not remote_peeled:
+        if remote_tag_refs:
+            return {
+                "status": "BLOCK",
+                "remote_latest_status": "BLOCK",
+                "lock": lock,
+                "errors": [
+                    f"REMOTE_LOCK_TAG_MISSING_OR_UNANNOTATED: Locked Tag {tag} does not exist as an annotated tag on official remote"
+                ],
+            }
         return {
             "status": "NOT_VERIFIABLE",
             "remote_latest_status": "NOT_VERIFIABLE",

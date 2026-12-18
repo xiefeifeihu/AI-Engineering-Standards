@@ -44,4 +44,4 @@ LAST_UPDATED=2026-09-25
    Hub 必须保持 host 网络模式运行，以确保持续直接访问 Windows Host Action Bridge (18777)、Local CPA (18117)、Cloud CPA (私有直连 HTTPS)、Ollama (11434) 及基础设施存储，不得降级为普通 bridge 模式。
 4. **容器访问宿主服务规范**：
    普通 bridge 容器通过 `host.docker.internal:<PORT>` 访问宿主/网桥暴露的服务（需配置 `extra_hosts: host.docker.internal:host-gateway`）。
-   Owner 工程若需向外部 bridge 容器暴露宿主 Loopback 资源（不含 Cloud CPA 历史隧道），**MUST** 通过 Docker Gateway 专用中继（如 18318）并于 `engineering-manifest.yaml` 显式声明 `docker_consumer: http://host.docker.internal:18318`。
+   Owner 工程若需向外部 bridge 容器暴露宿主 Loopback 资源（不含 Cloud CPA 历史隧道），**MUST** 通过仅绑定 Docker 网桥接口的受控专用中继（如历史条件兼容的 `18318` 或经审批的 Hub 网桥映射，但不要求恢复 `18318`；完整观测证明 `18317`/`18318` 无监听即满足历史隧道清退门禁，Cloud CPA 统一走 `https://cpa.in.ecarx.eu.org/v1`）并于 `engineering-manifest.yaml` 显式声明其 `docker_consumer` 端点。
