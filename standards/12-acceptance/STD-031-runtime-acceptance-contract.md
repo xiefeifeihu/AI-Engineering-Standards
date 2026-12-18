@@ -158,3 +158,9 @@ SOURCE ──► BUILD ──► PACKAGE ──► DEPLOY ──► RUNTIME_VERI
 - `checks_pass` (integer): 通过检查项数量 (>= 0)。
 - `checks_fail` (integer): 失败检查项数量 (>= 0)。
 - `failed_components` (array of string): 发生失败的组件名称列表，无失败时必须为空数组 `[]`。
+
+### 5.2 精简容器无 Git 环境的 Standards 运行身份扩展字段（向后兼容，`STD-012` §3 / `F11`）
+
+当服务运行于未安装 `git` CLI 的精简生产容器（如 `python:3.12-slim-bookworm`）且只读挂载 Standards 目录时，`runtime_identity` **MAY** 以向后兼容方式上报以下受控字段（定义见 `schemas/runtime-acceptance.schema.json` 与 `STD-012` §3）：
+- `locked_standards_commit`（来自消费仓 `standards.lock.json`）、`standards_source`、`standards_actual_commit`、`standards_verification_status`、`standards_verification_reason`、`worktree_relation`、`drift_verification_status`（`MATCH` / `MISMATCH` / `UNKNOWN`）。
+- 缺少 `git` 且无正式只读制品摘要、可信构建身份或宿主机核验记录时，**MUST** 诚实输出 `standards_actual_commit=UNVERIFIED`、`standards_verification_status=UNVERIFIABLE_NO_GIT`、`standards_verification_reason=CONTAINER_GIT_UNAVAILABLE` 与 `drift_verification_status=UNKNOWN`；严禁虚构 `MATCH`，亦严禁将 `FileNotFoundError` 误判为 `DIRTY` / `MISMATCH`。正式发布与执行门禁依赖真实制品身份时，不得因 `UNVERIFIABLE_NO_GIT` 放宽或视为通过。

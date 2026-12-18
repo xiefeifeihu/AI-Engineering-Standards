@@ -123,8 +123,77 @@ content_sha256: null
 核验命令示例：
 
 ```powershell
-python tools/validate_shared_infra_cutover.py <verification-snapshot.json> --evidence-root <controlled-root> --supplement <m5-supplement.json> --original-m5 <immutable-m5.json> --listeners-json <listeners.json> --json
+python tools/validate_shared_infra_cutover.py <controlled-root/joint-example/verification-snapshot.json> --evidence-root <controlled-root> --supplement <controlled-root/supplemental-hub040-v0.23.3/m5-supplement.json> --original-m5 <controlled-root/prod-20261216T143826Z/original-m5-record.json> --listeners-json <controlled-root/supplemental-hub040-v0.23.3/listeners-observation.json> --json
 ```
+
+## 3.3 Hub 独立只读复用校验器与多子目录合成调用指南（`F08`–`F10` / `SYNTHETIC`）
+
+消费仓（`AI-Engineering-Hub`、`AI-KB`）**保持自身 `standards.lock.json` 锁定 `v3.2.0` 不变**（`CONSUMER_LOCK_UPGRADE_REQUIRED=false`），仅通过独立只读快照调用指定完整 Commit 的校验器，无需修改下游锁或复制工具源码：
+
+1. **获取独立只读快照与环境依赖**：
+   - Python `>= 3.10`（CI 当前使用 Python `3.12`），安装官方依赖 `python -m pip install -r requirements-standards.txt`（仅需 `jsonschema` 与 `PyYAML`）。
+   - 从官方 Standards 仓库导出固定 40 位 Commit `<VALIDATOR_COMMIT>` 到独立只读目录（例如临时隔离工作树或 `git archive`）：
+     ```powershell
+     git -C <STANDARDS_CLONE> archive --format=zip --output <TEMP_DIR>/validator-snapshot.zip <VALIDATOR_COMMIT> tools/validate_shared_infra_cutover.py tools/check-shared-inference.py schemas/shared-infra-ownership-transition.schema.json requirements-standards.txt
+     ```
+2. **受控多子目录证据布局（`SYNTHETIC` 示例，严禁置于 `.artifacts/` 下）**：
+   ```text
+   controlled-root/
+     prod-20261216T143826Z/
+       original-m5-record.json           # 不可变原始 M5 快照（验证前后字节与 SHA-256 严格不变）
+       owner-approvals.json              # 受控 Owner 批准实体（全部 8 项决策 OWNER_APPROVED + 溯源元数据）
+       vault-m4-formal-acceptance.json   # 可选受控既有 M4 Vault 凭证（供 reused_acceptance_evidence_ref 核验）
+     supplemental-hub040-v0.23.3/
+       hub-decoupling-8.json             # Hub 8 项（T01/T03/T05-T10）+ 独立 commit_sha/executed_at + runtime_config
+       smoke-cpa.json                    # CPA 正式不变量证明（direct_https + auth_boundary + hub_owner）
+       smoke-ollama.json                 # Ollama 正式不变量证明（service_health_verified + hub_owner_boundary，允许零推理）
+       smoke-vault.json                  # Vault 正式不变量证明（mtls + monotonic_revocation + audit_append_only）
+       listeners-observation.json        # 完整范围 18317/18318 监听观测（含 collected_at/collector/scan_scope/collection_status=COMPLETE）
+       m5-supplement.json                # M5_APPEND_ONLY_SUPPLEMENT 追加补充记录
+     supplemental-aikb036-t02-t04/
+       aikb-decoupling-2.json            # AI-KB 2 项（T02/T04）+ 独立 commit_sha/executed_at + runtime_config
+     joint-example/
+       case-ownership-manifest.json      # 可选任务级受控用例归属清单（Std-030 默认内置核实映射）
+       decoupling-joint-8plus2.json      # 由 `merge-joint` CLI 只读生成的跨仓追加联合索引
+       verification-snapshot.json        # 绑定全部多子目录相对引用的复验快照
+   ```
+3. **步骤 1 — 通过官方 CLI `merge-joint` 只读生成联合证据索引（不修改任何原件）**：
+   ```powershell
+   python tools/validate_shared_infra_cutover.py merge-joint `
+     --evidence-root <controlled-root> `
+     --source supplemental-hub040-v0.23.3/hub-decoupling-8.json `
+     --source supplemental-aikb036-t02-t04/aikb-decoupling-2.json `
+     --output joint-example/decoupling-joint-8plus2.json `
+     --historical-evidence-status NOT_FOUND `
+     --json
+   ```
+4. **步骤 2 — 执行正式五层门禁校验（所有正式凭证均校验受控目录边界与摘要）**：
+   ```powershell
+   python tools/validate_shared_infra_cutover.py joint-example/verification-snapshot.json `
+     --evidence-root <controlled-root> `
+     --supplement supplemental-hub040-v0.23.3/m5-supplement.json `
+     --original-m5 prod-20261216T143826Z/original-m5-record.json `
+     --listeners-json supplemental-hub040-v0.23.3/listeners-observation.json `
+     --case-ownership-manifest joint-example/case-ownership-manifest.json `
+     --json
+   ```
+5. **完整监听观测样例（`SYNTHETIC`，不得将手写空数组作为生产事实）**：
+   ```json
+   {
+     "collected_at": "2026-12-18T03:00:00Z",
+     "collector": "synthetic-host-listener-collector",
+     "scan_scope": {
+       "ports": [18317, 18318],
+       "scope_complete": true
+     },
+     "collection_status": "COMPLETE",
+     "listeners": []
+   }
+   ```
+6. **返回码与五层门禁判定**：
+   - 返回码 `0`：当且仅当 `ROOT_SCHEMA_VALIDATION=PASS`、`STRICT_SCHEMA_GATE=PASS`、`PHYSICAL_EVIDENCE_VALIDATION=PASS`、`LISTENER_CLASSIFICATION=PASS`、`FORMAL_CUTOVER_CERTIFICATION=PASS` 且 `overall_cutover_certified=true`。
+   - 返回码 `1`：任一门禁为 `FAIL`、`BLOCK`、`NOT_VERIFIABLE` 或 `NOT_RUN`，或任意输入逃逸 `--evidence-root`、命中符号链接/Windows Junction/重解析点、跨盘或位于 `.artifacts/`。
+   - 离线结构预检 `--schema-precheck-only` 仅校验根 Schema 与严格门禁，永远输出 `overall_cutover_certified=false`。
 
 ---
 

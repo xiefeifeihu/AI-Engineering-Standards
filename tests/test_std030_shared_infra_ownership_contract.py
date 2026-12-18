@@ -864,7 +864,6 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 "status": "PASS",
                 "verification_level": "FORMAL_INVARIANT_VERIFICATION",
                 "checked_invariants": ["direct_https_endpoint_verified", "auth_boundary_enforced", "hub_owner_control_plane"],
-                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-cpa-acceptance-ref",
             },
             "ollama": {
                 "component": "ollama",
@@ -874,7 +873,6 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 "status": "PASS",
                 "verification_level": "FORMAL_INVARIANT_VERIFICATION",
                 "checked_invariants": ["service_health_verified", "model_catalog_readable", "hub_owner_boundary"],
-                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-ollama-acceptance-ref",
             },
             "vault": {
                 "component": "vault",
@@ -889,7 +887,6 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                     "monotonic_revocation_verified",
                     "audit_log_append_only_verified",
                 ],
-                "reused_acceptance_evidence_ref": "evidence/std-030/m5/reused-vault-m4-acceptance-ref",
             },
         }
 
@@ -1608,10 +1605,11 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             self.assertEqual(r8["listener_classification_status"], "FAIL")
             self.assertFalse(r8["overall_cutover_certified"])
 
-            # CLI verification: schema precheck never claims formal certification; formal CLI fails without listeners; passes with complete evidence
-            snap_file = Path(tmp) / "snap.json"
-            supp_file = Path(tmp) / "supp.json"
-            list_file = Path(tmp) / "listeners.json"
+            # CLI verification: schema precheck never claims formal certification; formal CLI fails without listeners; passes with complete controlled evidence
+            cli_dir = ev_root / "evidence" / "std-030" / "m5"
+            snap_file = cli_dir / "snap.json"
+            supp_file = cli_dir / "supp.json"
+            list_file = cli_dir / "listeners.json"
             snap_file.write_text(json.dumps(snap), encoding="utf-8")
             supp_file.write_text(json.dumps(supp), encoding="utf-8")
             list_file.write_text(json.dumps(self._make_listener_observation_envelope(listeners=[])), encoding="utf-8")
@@ -2316,6 +2314,1148 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                     any(expected_err in e for e in res["physical_evidence_errors"]),
                     f"{label}: expected {expected_err}, got {res['physical_evidence_errors']}",
                 )
+
+    def _build_multi_subdir_joint_bundle(
+        self,
+        controlled_root: Path,
+        *,
+        hub_cases: list[str] | None = None,
+        aikb_cases: list[str] | None = None,
+        include_runtime_config: bool = True,
+        hub_runtime_config: dict | None = None,
+        aikb_runtime_config: dict | None = None,
+        use_cli_merge: bool = False,
+    ) -> dict:
+        """Build synthetic multi-subdirectory controlled-root matching real append-only layout (F08/F10)."""
+        import subprocess
+        import sys
+        from tools.validate_shared_infra_cutover import (
+            canonical_json_sha256,
+            merge_cross_repo_decoupling_evidence,
+        )
+
+        def _sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        d_prod = controlled_root / "prod-20261216T143826Z"
+        d_hub = controlled_root / "supplemental-hub040-v0.23.3"
+        d_aikb = controlled_root / "supplemental-aikb036-t02-t04"
+        d_joint = controlled_root / "joint-example"
+        for d in (d_prod, d_hub, d_aikb, d_joint):
+            d.mkdir(parents=True, exist_ok=True)
+
+        HUB_COMMIT = "affa3cb442b8afedc32e311998d796de5a26fe6a"
+        AIKB_COMMIT = "d4e634b73773b2ba76f1469d30547692d2ffb05c"
+        eff_hub_cases = hub_cases if hub_cases is not None else ["T01", "T03", "T05", "T06", "T07", "T08", "T09", "T10"]
+        eff_aikb_cases = aikb_cases if aikb_cases is not None else ["T02", "T04"]
+
+        digests: dict[str, str] = {}
+
+        # 1. Immutable original M5 historical snapshot in prod-20261216T143826Z/
+        orig_m5 = _make_effective_payload()
+        del orig_m5["transition_criteria"]["component_smoke_evidence"]
+        orig_m5["transition_criteria"]["decoupling_tests"]["evidence_ref"] = ".artifacts/acceptance/Std-030/legacy.json"
+        orig_m5_file = d_prod / "original-m5-record.json"
+        orig_m5_file.write_text(json.dumps(orig_m5, indent=2), encoding="utf-8")
+        digests["prod-20261216T143826Z/original-m5-record.json"] = _sha(orig_m5_file)
+
+        # 2. Controlled Owner approval entity in prod-20261216T143826Z/
+        snapshot = _make_effective_payload()
+        approval_doc = {
+            "record_type": "SYNTHETIC_OWNER_APPROVAL_ENTITY",
+            "approver": "synthetic-owner-xiefeifeihu",
+            "approval_source": "synthetic-controlled-decision-ledger",
+            "approved_at": "2026-12-16T14:35:00Z",
+            "auto_generated": False,
+            "decisions": dict(snapshot["transition_criteria"]["owner_approvals"]),
+        }
+        appr_file = d_prod / "owner-approvals.json"
+        appr_file.write_text(json.dumps(approval_doc, indent=2), encoding="utf-8")
+        digests["prod-20261216T143826Z/owner-approvals.json"] = _sha(appr_file)
+
+        # 3. Hub 8-case decoupling evidence + component smokes + listeners in supplemental-hub040-v0.23.3/
+        default_rt = {
+            "ownership_state": "EFFECTIVE",
+            "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+            "vault_endpoint": "https://127.0.0.1:8443",
+            "standards_contract_version": "3.2.0",
+            "config_epoch": "epoch-2026-12-18",
+        }
+        hub_payload: dict = {
+            "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+            "commit_sha": HUB_COMMIT,
+            "executed_at": "2026-12-17T10:15:00Z",
+            "result": "PASS",
+            "status": "PASS",
+            "cases": [
+                {
+                    "case_id": cid,
+                    "test_id": f"hub-decoupling-{cid.lower()}",
+                    "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+                    "commit_sha": HUB_COMMIT,
+                    "executed_at": "2026-12-17T10:15:00Z",
+                    "result": "PASS",
+                    "status": "PASS",
+                }
+                for cid in eff_hub_cases
+            ],
+        }
+        if include_runtime_config:
+            hub_payload["runtime_config"] = dict(hub_runtime_config if hub_runtime_config is not None else default_rt)
+        hub_file = d_hub / "hub-decoupling-8.json"
+        hub_file.write_text(json.dumps(hub_payload, indent=2), encoding="utf-8")
+        digests["supplemental-hub040-v0.23.3/hub-decoupling-8.json"] = _sha(hub_file)
+
+        smoke_specs = {
+            "cpa": {
+                "component": "cpa",
+                "test_id": "smoke-cpa-formal-001",
+                "executed_at": "2026-12-17T10:16:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": [
+                    "official_direct_https_endpoint",
+                    "auth_boundary_enforced",
+                    "hub_owner_control_plane",
+                ],
+            },
+            "ollama": {
+                "component": "ollama",
+                "test_id": "smoke-ollama-formal-001",
+                "executed_at": "2026-12-17T10:17:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": [
+                    "service_health_verified",
+                    "hub_owner_boundary",
+                    "model_catalog_readable",
+                ],
+            },
+            "vault": {
+                "component": "vault",
+                "test_id": "smoke-vault-formal-001",
+                "executed_at": "2026-12-17T10:18:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "checked_invariants": [
+                    "mtls",
+                    "monotonic_revocation",
+                    "audit_append_only",
+                    "loopback_8443_only",
+                ],
+            },
+        }
+        for comp, spec in smoke_specs.items():
+            sf = d_hub / f"smoke-{comp}.json"
+            sf.write_text(json.dumps(spec, indent=2), encoding="utf-8")
+            rel = f"supplemental-hub040-v0.23.3/smoke-{comp}.json"
+            digests[rel] = _sha(sf)
+            snapshot["transition_criteria"]["component_smoke_evidence"][comp] = {
+                "status": "PASS",
+                "evidence_ref": rel,
+            }
+
+        listeners_obs = self._make_listener_observation_envelope(listeners=[])
+        listeners_file = d_hub / "listeners-observation.json"
+        listeners_file.write_text(json.dumps(listeners_obs, indent=2), encoding="utf-8")
+        digests["supplemental-hub040-v0.23.3/listeners-observation.json"] = _sha(listeners_file)
+
+        # 4. AI-KB 2-case decoupling evidence in supplemental-aikb036-t02-t04/ (different commit & timestamp!)
+        aikb_payload: dict = {
+            "source_repo": "xiefeifeihu/AI-KB",
+            "commit_sha": AIKB_COMMIT,
+            "executed_at": "2026-12-18T02:45:00Z",
+            "result": "PASS",
+            "status": "PASS",
+            "cases": [
+                {
+                    "case_id": cid,
+                    "test_id": f"aikb-decoupling-{cid.lower()}",
+                    "source_repo": "xiefeifeihu/AI-KB",
+                    "commit_sha": AIKB_COMMIT,
+                    "executed_at": "2026-12-18T02:45:00Z",
+                    "result": "PASS",
+                    "status": "PASS",
+                }
+                for cid in eff_aikb_cases
+            ],
+        }
+        if include_runtime_config:
+            aikb_payload["runtime_config"] = dict(aikb_runtime_config if aikb_runtime_config is not None else default_rt)
+        aikb_file = d_aikb / "aikb-decoupling-2.json"
+        aikb_file.write_text(json.dumps(aikb_payload, indent=2), encoding="utf-8")
+        digests["supplemental-aikb036-t02-t04/aikb-decoupling-2.json"] = _sha(aikb_file)
+
+        # 5. Controlled case ownership manifest & joint index in joint-example/
+        ownership_manifest = {
+            "suite_id": "shared-infra-decoupling-t01-t10",
+            "manifest_source": "STD-002-v2.0.0-controlled-test-plan",
+            "self_declared": False,
+            "case_owners": {
+                "T01": "ai-engineering-hub",
+                "T02": "ai-kb-infra",
+                "T03": "ai-engineering-hub",
+                "T04": "ai-kb-infra",
+                "T05": "ai-engineering-hub",
+                "T06": "ai-engineering-hub",
+                "T07": "ai-engineering-hub",
+                "T08": "ai-engineering-hub",
+                "T09": "ai-engineering-hub",
+                "T10": "ai-engineering-hub",
+            },
+        }
+        manifest_file = d_joint / "case-ownership-manifest.json"
+        manifest_file.write_text(json.dumps(ownership_manifest, indent=2), encoding="utf-8")
+
+        joint_rel = "joint-example/decoupling-joint-8plus2.json"
+        joint_file = controlled_root / joint_rel
+        if use_cli_merge:
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "validate_shared_infra_cutover.py"),
+                    "merge-joint",
+                    "--evidence-root",
+                    str(controlled_root),
+                    "--source",
+                    "supplemental-hub040-v0.23.3/hub-decoupling-8.json",
+                    "--source",
+                    "supplemental-aikb036-t02-t04/aikb-decoupling-2.json",
+                    "--output",
+                    joint_rel,
+                    "--historical-evidence-status",
+                    "NOT_FOUND",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        else:
+            joint_doc = merge_cross_repo_decoupling_evidence(
+                evidence_root=controlled_root,
+                source_descriptors=[
+                    {
+                        "source_repo": "xiefeifeihu/AI-Engineering-Hub",
+                        "commit_sha": HUB_COMMIT,
+                        "executed_at": "2026-12-17T10:15:00Z",
+                        "evidence_ref": "supplemental-hub040-v0.23.3/hub-decoupling-8.json",
+                        "sha256": digests["supplemental-hub040-v0.23.3/hub-decoupling-8.json"],
+                    },
+                    {
+                        "source_repo": "xiefeifeihu/AI-KB",
+                        "commit_sha": AIKB_COMMIT,
+                        "executed_at": "2026-12-18T02:45:00Z",
+                        "evidence_ref": "supplemental-aikb036-t02-t04/aikb-decoupling-2.json",
+                        "sha256": digests["supplemental-aikb036-t02-t04/aikb-decoupling-2.json"],
+                    },
+                ],
+                historical_evidence_status="NOT_FOUND",
+                retroactive_backfill_claimed=False,
+            )
+            joint_file.write_text(json.dumps(joint_doc, indent=2), encoding="utf-8")
+
+        digests[joint_rel] = _sha(joint_file)
+        snapshot["transition_criteria"]["decoupling_tests"]["evidence_ref"] = joint_rel
+        snap_file = d_joint / "verification-snapshot.json"
+        snap_file.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+
+        supplement = {
+            "record_type": "M5_APPEND_ONLY_SUPPLEMENT",
+            "original_m5_ref": "prod-20261216T143826Z/original-m5-record.json",
+            "original_m5_sha256": digests["prod-20261216T143826Z/original-m5-record.json"],
+            "original_m5_immutable": True,
+            "retroactive_backfill_claimed": False,
+            "reverified_at": "2026-12-18T03:10:00Z",
+            "code_identity": {
+                "repository": "xiefeifeihu/AI-Engineering-Standards",
+                "commit_sha": "876cdfa692cd9813e2b16c21248773158f3ae623",
+            },
+            "owner_approval_traceability": {
+                "verification_mode": "LOCAL_CONTROLLED_REF",
+                "original_approval_ref": "prod-20261216T143826Z/owner-approvals.json",
+                "original_approval_sha256": digests["prod-20261216T143826Z/owner-approvals.json"],
+                "auto_generated": False,
+            },
+            "verification_snapshot_sha256": canonical_json_sha256(snapshot),
+            "evidence_sha256": dict(digests),
+        }
+        supp_file = d_hub / "m5-supplement.json"
+        supp_file.write_text(json.dumps(supplement, indent=2), encoding="utf-8")
+
+        return {
+            "snapshot": snapshot,
+            "snapshot_file": snap_file,
+            "digests": digests,
+            "supplement": supplement,
+            "supplement_file": supp_file,
+            "orig_m5_file": orig_m5_file,
+            "hub_file": hub_file,
+            "aikb_file": aikb_file,
+            "joint_file": joint_file,
+            "listeners_obs": listeners_obs,
+            "listeners_file": listeners_file,
+            "ownership_manifest": ownership_manifest,
+            "ownership_manifest_file": manifest_file,
+            "appr_file": appr_file,
+        }
+
+    def test_r06_to_r09_independent_reviewer_counterexample_regressions(self) -> None:
+        """Permanent isolated regressions for Reviewer counterexamples R06-R09 with recomputed SHA-256 digests."""
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        def _sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        # R06: Retain T01-T10 but swap Hub and AI-KB responsibilities -> BLOCK/FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "r06"
+            b = self._build_multi_subdir_joint_bundle(
+                root,
+                hub_cases=["T02", "T04"],
+                aikb_cases=["T01", "T03", "T05", "T06", "T07", "T08", "T09", "T10"],
+            )
+            res = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertEqual(res["decoupling_verification"]["case_ownership_verification"]["status"], "BLOCK")
+            self.assertTrue(
+                any("CROSS_REPO_CASE_OWNERSHIP_MISMATCH" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R07: Remove runtime_config from BOTH Hub and AI-KB original evidence -> FAIL/NOT_VERIFIABLE
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "r07"
+            b = self._build_multi_subdir_joint_bundle(root, include_runtime_config=False)
+            res = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertEqual(res["decoupling_verification"]["runtime_config_verification"]["status"], "NOT_VERIFIABLE")
+            self.assertTrue(
+                any("CROSS_REPO_RUNTIME_CONFIG_MISSING" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R08: Vault checked_invariants=["mtls_disabled","revocation_failed","audit_unverified"] -> FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "r08"
+            b = self._build_multi_subdir_joint_bundle(root)
+            vf = root / "supplemental-hub040-v0.23.3" / "smoke-vault.json"
+            vdata = json.loads(vf.read_text(encoding="utf-8"))
+            vdata["checked_invariants"] = ["mtls_disabled", "revocation_failed", "audit_unverified"]
+            vdata["verification_level"] = "FORMAL_INVARIANT_VERIFICATION"
+            vf.write_text(json.dumps(vdata, indent=2), encoding="utf-8")
+            new_sha = _sha(vf)
+            b["digests"]["supplemental-hub040-v0.23.3/smoke-vault.json"] = new_sha
+            b["supplement"]["evidence_sha256"]["supplemental-hub040-v0.23.3/smoke-vault.json"] = new_sha
+            res = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertEqual(res["component_smoke_scope"]["vault"]["formal_invariant_status"], "FAIL")
+            self.assertTrue(
+                any("SMOKE_NEGATIVE_INVARIANT_TOKEN" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # R09: Ollama checked_invariants=["model_catalog_readable"] only -> FAIL / NOT_VERIFIABLE
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "r09"
+            b = self._build_multi_subdir_joint_bundle(root)
+            of = root / "supplemental-hub040-v0.23.3" / "smoke-ollama.json"
+            odata = json.loads(of.read_text(encoding="utf-8"))
+            odata["checked_invariants"] = ["model_catalog_readable"]
+            odata["verification_level"] = "FORMAL_INVARIANT_VERIFICATION"
+            of.write_text(json.dumps(odata, indent=2), encoding="utf-8")
+            new_sha = _sha(of)
+            b["digests"]["supplemental-hub040-v0.23.3/smoke-ollama.json"] = new_sha
+            b["supplement"]["evidence_sha256"]["supplemental-hub040-v0.23.3/smoke-ollama.json"] = new_sha
+            res = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertEqual(res["physical_evidence_status"], "FAIL")
+            self.assertEqual(res["component_smoke_scope"]["ollama"]["basic_smoke_status"], "PASS")
+            self.assertEqual(res["component_smoke_scope"]["ollama"]["formal_invariant_status"], "NOT_VERIFIABLE")
+            self.assertTrue(
+                any("SMOKE_OLLAMA_REACHABILITY_ONLY" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+    def test_f08_case_ownership_manifest_self_declaration_and_runtime_config_matrix(self) -> None:
+        """F08: Controlled case ownership manifests, anti-self-declaration, append-only runtime_config binding, and epoch windows."""
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        def _sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        # 1. Self-declared ownership inside evidence under verification MUST be blocked
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "self_decl"
+            b = self._build_multi_subdir_joint_bundle(root)
+            jf = b["joint_file"]
+            jdata = json.loads(jf.read_text(encoding="utf-8"))
+            jdata["expected_case_ownership"] = {f"T{i:02d}": "ai-engineering-hub" for i in range(1, 11)}
+            jf.write_text(json.dumps(jdata, indent=2), encoding="utf-8")
+            jsha = _sha(jf)
+            b["digests"]["joint-example/decoupling-joint-8plus2.json"] = jsha
+            b["supplement"]["evidence_sha256"]["joint-example/decoupling-joint-8plus2.json"] = jsha
+            res = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res["overall_cutover_certified"])
+            self.assertTrue(
+                any("CROSS_REPO_CASE_OWNERSHIP_SELF_DECLARATION_FORBIDDEN" in e for e in res["physical_evidence_errors"]),
+                res["physical_evidence_errors"],
+            )
+
+        # 2. Controlled external case_ownership_manifest supports custom task splits without hardcoding all future tasks
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "custom_plan"
+            b = self._build_multi_subdir_joint_bundle(
+                root,
+                hub_cases=["T01", "T02", "T03", "T05", "T06", "T07", "T08"],
+                aikb_cases=["T04", "T09", "T10"],
+            )
+            custom_manifest = {
+                "suite_id": "shared-infra-decoupling-t01-t10",
+                "manifest_source": "controlled-custom-task-plan-v1",
+                "self_declared": False,
+                "case_owners": {
+                    "T01": "ai-engineering-hub",
+                    "T02": "ai-engineering-hub",
+                    "T03": "ai-engineering-hub",
+                    "T04": "ai-kb-infra",
+                    "T05": "ai-engineering-hub",
+                    "T06": "ai-engineering-hub",
+                    "T07": "ai-engineering-hub",
+                    "T08": "ai-engineering-hub",
+                    "T09": "ai-kb-infra",
+                    "T10": "ai-kb-infra",
+                },
+            }
+            res_ok = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+                case_ownership_manifest=custom_manifest,
+            )
+            self.assertTrue(res_ok["overall_cutover_certified"], res_ok["physical_evidence_errors"])
+            self.assertEqual(
+                res_ok["decoupling_verification"]["case_ownership_verification"]["mapping_source"],
+                "CONTROLLED_MANIFEST:controlled-custom-task-plan-v1",
+            )
+
+            # Incomplete manifest -> NOT_VERIFIABLE / unverified
+            bad_manifest = {"suite_id": "shared-infra-decoupling-t01-t10", "manifest_source": "incomplete", "case_owners": {"T01": "ai-engineering-hub"}}
+            res_unv = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+                case_ownership_manifest=bad_manifest,
+            )
+            self.assertFalse(res_unv["overall_cutover_certified"])
+            self.assertTrue(any("CROSS_REPO_CASE_OWNERSHIP_UNVERIFIED" in e for e in res_unv["physical_evidence_errors"]))
+
+        # 3. Append-only runtime_config_binding for legacy immutable evidence (provenance positive + backfill negative)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "rt_binding"
+            b = self._build_multi_subdir_joint_bundle(root, include_runtime_config=False)
+            prov_hub = {
+                "commit_sha": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                "captured_at": "2026-12-17T10:14:00Z",
+                "runtime_config": {
+                    "ownership_state": "EFFECTIVE",
+                    "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                    "vault_endpoint": "https://127.0.0.1:8443",
+                    "standards_contract_version": "3.2.0",
+                    "config_epoch": "epoch-2026-12-17",
+                },
+            }
+            prov_aikb = {
+                "commit_sha": "d4e634b73773b2ba76f1469d30547692d2ffb05c",
+                "captured_at": "2026-12-18T02:44:00Z",
+                "runtime_config": {
+                    "ownership_state": "EFFECTIVE",
+                    "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                    "vault_endpoint": "https://127.0.0.1:8443",
+                    "standards_contract_version": "3.2.0",
+                    "config_epoch": "epoch-2026-12-17",
+                },
+            }
+            ph_file = root / "supplemental-hub040-v0.23.3" / "hub-runtime-env.json"
+            pa_file = root / "supplemental-aikb036-t02-t04" / "aikb-runtime-env.json"
+            ph_file.write_text(json.dumps(prov_hub, indent=2), encoding="utf-8")
+            pa_file.write_text(json.dumps(prov_aikb, indent=2), encoding="utf-8")
+            ph_sha, pa_sha = _sha(ph_file), _sha(pa_file)
+            b["digests"]["supplemental-hub040-v0.23.3/hub-runtime-env.json"] = ph_sha
+            b["digests"]["supplemental-aikb036-t02-t04/aikb-runtime-env.json"] = pa_sha
+
+            jf = b["joint_file"]
+            jdata = json.loads(jf.read_text(encoding="utf-8"))
+            jdata["sources"][0]["runtime_config_binding"] = {
+                "bound_source_commit_sha": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                "bound_source_executed_at": "2026-12-17T10:15:00Z",
+                "bound_source_sha256": b["digests"]["supplemental-hub040-v0.23.3/hub-decoupling-8.json"],
+                "captured_at": "2026-12-17T10:14:00Z",
+                "backfilled_from_current_config": False,
+                "provenance_ref": "supplemental-hub040-v0.23.3/hub-runtime-env.json",
+                "provenance_sha256": ph_sha,
+            }
+            jdata["sources"][1]["runtime_config_binding"] = {
+                "bound_source_commit_sha": "d4e634b73773b2ba76f1469d30547692d2ffb05c",
+                "bound_source_executed_at": "2026-12-18T02:45:00Z",
+                "bound_source_sha256": b["digests"]["supplemental-aikb036-t02-t04/aikb-decoupling-2.json"],
+                "captured_at": "2026-12-18T02:44:00Z",
+                "backfilled_from_current_config": False,
+                "provenance_ref": "supplemental-aikb036-t02-t04/aikb-runtime-env.json",
+                "provenance_sha256": pa_sha,
+            }
+            jf.write_text(json.dumps(jdata, indent=2), encoding="utf-8")
+            jsha = _sha(jf)
+            b["digests"]["joint-example/decoupling-joint-8plus2.json"] = jsha
+            b["supplement"]["evidence_sha256"] = dict(b["digests"])
+            res_bind_ok = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertTrue(res_bind_ok["overall_cutover_certified"], res_bind_ok["physical_evidence_errors"])
+
+            # Backfill negative: captured_at AFTER historical test executed_at -> REJECTED!
+            jdata["sources"][0]["runtime_config_binding"]["captured_at"] = "2026-12-18T05:00:00Z"
+            jf.write_text(json.dumps(jdata, indent=2), encoding="utf-8")
+            jsha2 = _sha(jf)
+            b["digests"]["joint-example/decoupling-joint-8plus2.json"] = jsha2
+            b["supplement"]["evidence_sha256"]["joint-example/decoupling-joint-8plus2.json"] = jsha2
+            res_backfill = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res_backfill["overall_cutover_certified"])
+            self.assertTrue(
+                any("CROSS_REPO_RUNTIME_CONFIG_BACKFILL_FORBIDDEN" in e for e in res_backfill["physical_evidence_errors"]),
+                res_backfill["physical_evidence_errors"],
+            )
+
+        # 4. Different config_epoch with verifiable epoch_compatibility window passes; without it fails
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "epoch_window"
+            b = self._build_multi_subdir_joint_bundle(
+                root,
+                hub_runtime_config={
+                    "ownership_state": "EFFECTIVE",
+                    "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                    "vault_endpoint": "https://127.0.0.1:8443",
+                    "standards_contract_version": "3.2.0",
+                    "config_epoch": "epoch-2026-12-17",
+                },
+                aikb_runtime_config={
+                    "ownership_state": "EFFECTIVE",
+                    "cloud_cpa_endpoint": "https://cpa.in.ecarx.eu.org/v1",
+                    "vault_endpoint": "https://127.0.0.1:8443",
+                    "standards_contract_version": "3.2.0",
+                    "config_epoch": "epoch-2026-12-18",
+                },
+            )
+            res_no_win = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res_no_win["overall_cutover_certified"])
+
+            ec_doc = {
+                "compatible_epochs": ["epoch-2026-12-17", "epoch-2026-12-18"],
+                "breaking_config_changes": False,
+                "compatibility_basis": "Non-breaking additive AI-KB test run under identical STD-002 endpoints and Vault isolation",
+            }
+            ec_file = root / "joint-example" / "epoch-compat.json"
+            ec_file.write_text(json.dumps(ec_doc, indent=2), encoding="utf-8")
+            ec_sha = _sha(ec_file)
+            b["digests"]["joint-example/epoch-compat.json"] = ec_sha
+
+            jf = b["joint_file"]
+            jdata = json.loads(jf.read_text(encoding="utf-8"))
+            jdata["epoch_compatibility"] = {
+                "compatible_epochs": ["epoch-2026-12-17", "epoch-2026-12-18"],
+                "breaking_config_changes": False,
+                "compatibility_basis": ec_doc["compatibility_basis"],
+                "auto_generated": False,
+                "evidence_ref": "joint-example/epoch-compat.json",
+                "evidence_sha256": ec_sha,
+            }
+            jf.write_text(json.dumps(jdata, indent=2), encoding="utf-8")
+            jsha = _sha(jf)
+            b["digests"]["joint-example/decoupling-joint-8plus2.json"] = jsha
+            b["supplement"]["evidence_sha256"] = dict(b["digests"])
+            res_win_ok = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertTrue(res_win_ok["overall_cutover_certified"], res_win_ok["physical_evidence_errors"])
+            self.assertTrue(res_win_ok["decoupling_verification"]["applicability_scope"]["epoch_compatibility_verified"])
+
+    def test_f09_component_formal_invariant_proof_and_m4_reuse_matrix(self) -> None:
+        """F09: Exhaustive negative matrix (negative tokens, unknown, empty, reachability-only, bad reuse) + structured & M4 reuse positives."""
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        def _sha(p: Path) -> str:
+            return hashlib.sha256(p.read_bytes()).hexdigest()
+
+        # Negative matrix covering every item in F09 specification
+        neg_cases = [
+            ("vault_mtls_disabled", "vault", {"checked_invariants": ["mtls_disabled", "monotonic_revocation", "audit_append_only"]}, "SMOKE_NEGATIVE_INVARIANT_TOKEN"),
+            ("vault_mtls_not_verified", "vault", {"checked_invariants": ["mtls_not_verified", "monotonic_revocation", "audit_append_only"]}, "SMOKE_NEGATIVE_INVARIANT_TOKEN"),
+            ("vault_revocation_failed", "vault", {"checked_invariants": ["mtls", "revocation_failed", "audit_append_only"]}, "SMOKE_NEGATIVE_INVARIANT_TOKEN"),
+            ("vault_audit_unverified", "vault", {"checked_invariants": ["mtls", "monotonic_revocation", "audit_unverified"]}, "SMOKE_NEGATIVE_INVARIANT_TOKEN"),
+            ("vault_audit_disabled", "vault", {"checked_invariants": ["mtls", "monotonic_revocation", "audit_disabled"]}, "SMOKE_NEGATIVE_INVARIANT_TOKEN"),
+            ("vault_unknown_invariant", "vault", {"checked_invariants": ["mtls", "monotonic_revocation", "audit_append_only", "unknown_invariant"]}, "SMOKE_UNKNOWN_INVARIANT"),
+            ("vault_empty_invariants", "vault", {"checked_invariants": []}, "SMOKE_VAULT_INVARIANTS_EMPTY"),
+            ("vault_tcp_systemd_only", "vault", {"checked_invariants": ["tcp_connect", "systemd_active"]}, "SMOKE_VAULT_REACHABILITY_ONLY"),
+            ("cpa_http_401_only", "cpa", {"checked_invariants": ["http_401"]}, "SMOKE_CPA_REACHABILITY_ONLY"),
+            ("ollama_catalog_only", "ollama", {"checked_invariants": ["model_catalog_readable"]}, "SMOKE_OLLAMA_REACHABILITY_ONLY"),
+            ("reused_nonexistent_ref", "vault", {"reused_acceptance_evidence_ref": "prod-20261216T143826Z/does-not-exist.json"}, "SMOKE_REUSED_EVIDENCE_PATH_INVALID"),
+            (
+                "formal_level_contradicts_failed_proof",
+                "vault",
+                {
+                    "checked_invariants": [],
+                    "invariant_proofs": [
+                        {
+                            "invariant_id": "mtls",
+                            "result": "FAIL",
+                            "evidence_ref": "SELF",
+                            "verified_at": "2026-12-17T10:18:00Z",
+                            "source_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                        }
+                    ],
+                },
+                "SMOKE_INVARIANT_PROOF[vault:mtls]_NOT_PASS",
+            ),
+        ]
+
+        for label, comp, overrides, expected_err in neg_cases:
+            with self.subTest(f09_neg=label), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp) / label
+                b = self._build_multi_subdir_joint_bundle(root)
+                rel = f"supplemental-hub040-v0.23.3/smoke-{comp}.json"
+                sf = root / rel
+                sdata = json.loads(sf.read_text(encoding="utf-8"))
+                sdata.update(overrides)
+                sf.write_text(json.dumps(sdata, indent=2), encoding="utf-8")
+                nsha = _sha(sf)
+                b["digests"][rel] = nsha
+                b["supplement"]["evidence_sha256"][rel] = nsha
+                res = validate_cutover_evidence(
+                    snapshot=b["snapshot"],
+                    evidence_root=root,
+                    evidence_digests=b["digests"],
+                    supplement_record=b["supplement"],
+                    original_m5_path=b["orig_m5_file"],
+                    listener_observations=b["listeners_obs"],
+                )
+                self.assertFalse(res["overall_cutover_certified"])
+                self.assertTrue(
+                    any(expected_err in e for e in res["physical_evidence_errors"]),
+                    f"{label}: expected {expected_err}, got {res['physical_evidence_errors']}",
+                )
+
+        # Positive + Negative M4 Reuse + Structured Proof (both SELF and external evidence_ref without hash loop)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "m4_reuse"
+            b = self._build_multi_subdir_joint_bundle(root)
+
+            # Create real controlled M4 Vault acceptance file in prod-20261216T143826Z/
+            m4_vault = {
+                "component": "vault",
+                "test_id": "m4-vault-formal-acceptance-001",
+                "executed_at": "2026-12-16T14:20:00Z",
+                "result": "PASS",
+                "status": "PASS",
+                "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                "invariant_proofs": [
+                    {
+                        "invariant_id": "mtls",
+                        "result": "PASS",
+                        "evidence_ref": "SELF",
+                        "verified_at": "2026-12-16T14:20:00Z",
+                        "source_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                    },
+                    {
+                        "invariant_id": "monotonic_revocation",
+                        "result": "PASS",
+                        "evidence_ref": "SELF",
+                        "verified_at": "2026-12-16T14:20:00Z",
+                        "source_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                    },
+                    {
+                        "invariant_id": "audit_append_only",
+                        "result": "PASS",
+                        "evidence_ref": "SELF",
+                        "verified_at": "2026-12-16T14:20:00Z",
+                        "source_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                    },
+                ],
+            }
+            m4_rel = "prod-20261216T143826Z/vault-m4-formal-acceptance.json"
+            m4_file = root / m4_rel
+            m4_file.write_text(json.dumps(m4_vault, indent=2), encoding="utf-8")
+            m4_sha = _sha(m4_file)
+            b["digests"][m4_rel] = m4_sha
+
+            # Wire smoke-vault.json to reuse controlled M4 evidence + external structured proof
+            v_rel = "supplemental-hub040-v0.23.3/smoke-vault.json"
+            vf = root / v_rel
+            vf.write_text(
+                json.dumps(
+                    {
+                        "component": "vault",
+                        "test_id": "smoke-vault-m4-reused",
+                        "executed_at": "2026-12-17T10:18:00Z",
+                        "result": "PASS",
+                        "status": "PASS",
+                        "verification_level": "FORMAL_INVARIANT_VERIFICATION",
+                        "reused_acceptance_evidence_ref": m4_rel,
+                        "reused_acceptance_evidence_sha256": m4_sha,
+                    },
+                    indent=2,
+                ),
+                encoding="utf-8",
+            )
+            b["digests"][v_rel] = _sha(vf)
+            b["supplement"]["evidence_sha256"] = dict(b["digests"])
+
+            # Positive M4 reuse -> PASS
+            res_ok = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertTrue(res_ok["overall_cutover_certified"], res_ok["physical_evidence_errors"])
+            self.assertEqual(res_ok["component_smoke_scope"]["vault"]["reused_evidence_verification"]["status"], "VERIFIED")
+
+            # Negative: reused SHA-256 mismatch -> FAIL
+            v_bad_sha = json.loads(vf.read_text(encoding="utf-8"))
+            v_bad_sha["reused_acceptance_evidence_sha256"] = "0" * 64
+            vf.write_text(json.dumps(v_bad_sha, indent=2), encoding="utf-8")
+            b["digests"][v_rel] = _sha(vf)
+            b["supplement"]["evidence_sha256"][v_rel] = _sha(vf)
+            res_bsha = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res_bsha["overall_cutover_certified"])
+            self.assertTrue(
+                any("SMOKE_REUSED_EVIDENCE_DIGEST_CONFLICT" in e or "SMOKE_REUSED_EVIDENCE_SHA256_MISMATCH" in e for e in res_bsha["physical_evidence_errors"]),
+                res_bsha["physical_evidence_errors"],
+            )
+
+            # Negative: reused component mismatch (CPA file reused for Vault) -> FAIL
+            cpa_rel = "supplemental-hub040-v0.23.3/smoke-cpa.json"
+            v_wrong_comp = json.loads(vf.read_text(encoding="utf-8"))
+            v_wrong_comp["reused_acceptance_evidence_ref"] = cpa_rel
+            v_wrong_comp["reused_acceptance_evidence_sha256"] = b["digests"][cpa_rel]
+            vf.write_text(json.dumps(v_wrong_comp, indent=2), encoding="utf-8")
+            b["digests"][v_rel] = _sha(vf)
+            b["supplement"]["evidence_sha256"][v_rel] = _sha(vf)
+            res_wcomp = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=b["orig_m5_file"],
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res_wcomp["overall_cutover_certified"])
+            self.assertTrue(
+                any("SMOKE_REUSED_EVIDENCE_COMPONENT_MISMATCH" in e for e in res_wcomp["physical_evidence_errors"]),
+                res_wcomp["physical_evidence_errors"],
+            )
+
+    def test_f10_multi_subdirectory_controlled_root_and_cli_e2e(self) -> None:
+        """F10: Real CLI E2E across multi-subdirectory controlled-root + containment, junction/symlink, cross-drive, and immutability checks."""
+        import subprocess
+        import sys
+        from tools.validate_shared_infra_cutover import validate_controlled_file_path
+
+        validator_script = str(ROOT / "tools" / "validate_shared_infra_cutover.py")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "controlled-root"
+            b = self._build_multi_subdir_joint_bundle(root, use_cli_merge=True)
+
+            # Capture exact original bytes & SHA-256 before CLI execution
+            orig_bytes_before = b["orig_m5_file"].read_bytes()
+            hub_bytes_before = b["hub_file"].read_bytes()
+            aikb_bytes_before = b["aikb_file"].read_bytes()
+
+            # 1. Real CLI E2E formal certification across all 4 subdirectories -> exit 0, all 5 gates PASS
+            p_ok = subprocess.run(
+                [
+                    sys.executable,
+                    validator_script,
+                    "joint-example/verification-snapshot.json",
+                    "--evidence-root",
+                    str(root),
+                    "--supplement",
+                    "supplemental-hub040-v0.23.3/m5-supplement.json",
+                    "--original-m5",
+                    "prod-20261216T143826Z/original-m5-record.json",
+                    "--listeners-json",
+                    "supplemental-hub040-v0.23.3/listeners-observation.json",
+                    "--case-ownership-manifest",
+                    "joint-example/case-ownership-manifest.json",
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(p_ok.returncode, 0, p_ok.stdout + p_ok.stderr)
+            out_ok = json.loads(p_ok.stdout)
+            self.assertTrue(out_ok["overall_cutover_certified"])
+            for g in (
+                "ROOT_SCHEMA_VALIDATION",
+                "STRICT_SCHEMA_GATE",
+                "PHYSICAL_EVIDENCE_VALIDATION",
+                "LISTENER_CLASSIFICATION",
+                "FORMAL_CUTOVER_CERTIFICATION",
+            ):
+                self.assertEqual(out_ok["gates"][g], "PASS")
+            self.assertEqual(out_ok["decoupling_verification"]["historical_evidence_status"], "NOT_FOUND")
+            self.assertFalse(out_ok["decoupling_verification"]["applicability_scope"]["retroactive_backfill_claimed"])
+
+            # Verify original files remained 100% immutable byte-for-byte
+            self.assertEqual(b["orig_m5_file"].read_bytes(), orig_bytes_before)
+            self.assertEqual(b["hub_file"].read_bytes(), hub_bytes_before)
+            self.assertEqual(b["aikb_file"].read_bytes(), aikb_bytes_before)
+
+            # 2. Outside-root injection on --original-m5, --supplement, --listeners-json, --approval-traceability-json MUST ALL FAIL
+            outside_dir = Path(tmp) / "outside"
+            outside_dir.mkdir(parents=True, exist_ok=True)
+            out_orig = outside_dir / "original-m5-record.json"
+            out_orig.write_bytes(orig_bytes_before)
+            out_supp = outside_dir / "m5-supplement.json"
+            out_supp.write_bytes(b["supplement_file"].read_bytes())
+            out_list = outside_dir / "listeners.json"
+            out_list.write_bytes(b["listeners_file"].read_bytes())
+            out_appr = outside_dir / "approval-trace.json"
+            out_appr.write_text(json.dumps(b["supplement"]["owner_approval_traceability"]), encoding="utf-8")
+
+            escape_cmds = [
+                ("outside_original_m5", ["--supplement", str(b["supplement_file"]), "--original-m5", str(out_orig), "--listeners-json", str(b["listeners_file"])]),
+                ("outside_supplement", ["--supplement", str(out_supp), "--original-m5", str(b["orig_m5_file"]), "--listeners-json", str(b["listeners_file"])]),
+                ("outside_listeners", ["--supplement", str(b["supplement_file"]), "--original-m5", str(b["orig_m5_file"]), "--listeners-json", str(out_list)]),
+                ("outside_approval_trace", ["--approval-traceability-json", str(out_appr), "--listeners-json", str(b["listeners_file"])]),
+                ("traversal_original_m5", ["--supplement", str(b["supplement_file"]), "--original-m5", str(root / "prod-20261216T143826Z" / ".." / ".." / "outside" / "original-m5-record.json"), "--listeners-json", str(b["listeners_file"])]),
+            ]
+            for label, extra_args in escape_cmds:
+                with self.subTest(cli_escape=label):
+                    p_esc = subprocess.run(
+                        [sys.executable, validator_script, str(b["snapshot_file"]), "--evidence-root", str(root), *extra_args, "--json"],
+                        capture_output=True,
+                        text=True,
+                        encoding="utf-8",
+                    )
+                    self.assertNotEqual(p_esc.returncode, 0, f"{label} should have failed: {p_esc.stdout}")
+                    rep_esc = json.loads(p_esc.stdout)
+                    self.assertFalse(rep_esc["overall_cutover_certified"])
+                    self.assertTrue(
+                        any("OUTSIDE_EVIDENCE_ROOT" in e for e in rep_esc["physical_evidence_errors"]),
+                        f"{label}: {rep_esc['physical_evidence_errors']}",
+                    )
+
+            # 3. Direct Python API check: original_m5_path outside evidence_root MUST NOT bypass containment!
+            from tools.validate_shared_infra_cutover import validate_cutover_evidence
+            res_api_esc = validate_cutover_evidence(
+                snapshot=b["snapshot"],
+                evidence_root=root,
+                evidence_digests=b["digests"],
+                supplement_record=b["supplement"],
+                original_m5_path=out_orig,
+                listener_observations=b["listeners_obs"],
+            )
+            self.assertFalse(res_api_esc["overall_cutover_certified"])
+            self.assertTrue(any("OUTSIDE_EVIDENCE_ROOT" in e for e in res_api_esc["physical_evidence_errors"]))
+
+            # 4. Platform-specific NTFS Junction (Windows) / Symlink (POSIX) & Cross-Drive containment checks
+            if sys.platform == "win32":
+                junc_dir = root / "junction-escape"
+                mk = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(junc_dir), str(outside_dir)],
+                    capture_output=True,
+                    text=True,
+                )
+                if mk.returncode == 0 and junc_dir.exists():
+                    try:
+                        ok_j, _, _, j_reason = validate_controlled_file_path(
+                            root, junc_dir / "original-m5-record.json", label="JUNCTION_TEST"
+                        )
+                        self.assertFalse(ok_j)
+                        self.assertIn("REPARSE_POINT", j_reason)
+                    finally:
+                        subprocess.run(["cmd", "/c", "rmdir", str(junc_dir)], capture_output=True)
+
+                # Cross-drive path rejection on Windows
+                other_drive = "Z:" if root.resolve().drive.upper() != "Z:" else "Y:"
+                ok_cd, _, _, cd_reason = validate_controlled_file_path(
+                    root, Path(f"{other_drive}\\outside\\original-m5-record.json"), label="CROSS_DRIVE_TEST"
+                )
+                self.assertFalse(ok_cd)
+                self.assertIn("CROSS_DRIVE_FORBIDDEN", cd_reason)
+            else:
+                sym_dir = root / "symlink-escape"
+                os.symlink(outside_dir, sym_dir)
+                ok_s, _, _, s_reason = validate_controlled_file_path(
+                    root, sym_dir / "original-m5-record.json", label="SYMLINK_TEST"
+                )
+                self.assertFalse(ok_s)
+                self.assertIn("SYMLINK_FORBIDDEN", s_reason)
+
+            # 5. Legitimate --schema-precheck-only with temporary snapshot outside evidence_root continues to work cleanly
+            tmp_snap = outside_dir / "precheck-snap.json"
+            tmp_snap.write_bytes(b["snapshot_file"].read_bytes())
+            p_pre = subprocess.run(
+                [sys.executable, validator_script, str(tmp_snap), "--schema-precheck-only", "--json"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertEqual(p_pre.returncode, 0, p_pre.stdout + p_pre.stderr)
+            pre_out = json.loads(p_pre.stdout)
+            self.assertTrue(pre_out["schema_precheck_passed"])
+            self.assertFalse(pre_out["overall_cutover_certified"])
+
+    def test_f11_container_without_git_runtime_identity_contract(self) -> None:
+        """F11: Honest runtime identity in slim containers without git CLI (FileNotFoundError) + trusted non-Git alternatives."""
+        import shutil
+        import subprocess
+        import sys
+        from unittest import mock
+        from tools.standards_sync.core import (
+            resolve_runtime_standards_identity,
+            verify_project_lock,
+        )
+
+        # 1. Runtime acceptance schema remains backward-compatible and accepts F11 runtime_identity fields
+        rt_schema = json.loads((ROOT / "schemas" / "runtime-acceptance.schema.json").read_text(encoding="utf-8"))
+        rt_payload = {
+            "runtime_acceptance": False,
+            "service": "AI-Hub",
+            "version": "v0.23.3",
+            "commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+            "build_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+            "checks_total": 1,
+            "checks_pass": 0,
+            "checks_fail": 1,
+            "failed_components": ["standards_identity"],
+            "runtime_identity": {
+                "source_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                "build_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                "live_commit": "affa3cb442b8afedc32e311998d796de5a26fe6a",
+                "locked_standards_commit": "837a2f00756905aceb902afb47dc36e248578bc3",
+                "standards_source": "READONLY_MOUNT_NO_GIT",
+                "standards_actual_commit": "UNVERIFIED",
+                "standards_verification_status": "UNVERIFIABLE_NO_GIT",
+                "standards_verification_reason": "CONTAINER_GIT_UNAVAILABLE",
+                "worktree_relation": "UNKNOWN",
+                "drift_verification_status": "UNKNOWN",
+            },
+        }
+        jsonschema.validate(instance=rt_payload, schema=rt_schema)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            proj = Path(tmp) / "consumer_hub"
+            std_mount = Path(tmp) / "readonly_standards"
+            proj.mkdir(parents=True)
+            std_mount.mkdir(parents=True)
+            (std_mount / ".git").mkdir()  # Simulate mounted repo directory inside slim container with no git binary
+            (std_mount / "VERSION").write_text("3.2.0\n", encoding="utf-8")
+            shutil.copytree(ROOT / "schemas", std_mount / "schemas")
+
+            locked_commit = "837a2f00756905aceb902afb47dc36e248578bc3"
+            lock_obj = {
+                "schema_version": "1.0.0",
+                "repository": "xiefeifeihu/AI-Engineering-Standards",
+                "version": "3.2.0",
+                "tag": "v3.2.0",
+                "tag_object_sha": "dc4d2e088a539a057113d6f11de50cbb867c265c",
+                "peeled_commit": locked_commit,
+                "locked_at": "2026-12-16T14:40:52Z",
+                "lock_reason": "Synthetic consumer v3.2.0 lock",
+                "approval_evidence_ref": "docs/DECISION-RECORD.md",
+                "previous_locks": [],
+            }
+            (proj / "standards.lock.json").write_text(json.dumps(lock_obj, indent=2), encoding="utf-8")
+            manifest_tpl = (
+                (ROOT / "engineering-manifest.yaml")
+                .read_text(encoding="utf-8")
+                .replace("3.2.2", "3.2.0")
+                .replace("2586c2f2a7eced61d52f03f5084c8a616b5da5ee", "dc4d2e088a539a057113d6f11de50cbb867c265c")
+                .replace("badff33154eab0c3ad32f6fe5f83aff3c3c79624", locked_commit)
+                .replace('id: "ai-engineering-standards"', 'id: "synthetic-hub"')
+                .replace('name: "AI Engineering Standards"', 'name: "Synthetic Hub"')
+                .replace('repository: "xiefeifeihu/AI-Engineering-Standards"', 'repository: "xiefeifeihu/AI-Engineering-Hub"', 1)
+            )
+            # Keep standards.repository pointing to official Standards repo, only project.repository is consumer
+            manifest_tpl = manifest_tpl.replace(
+                '  repository: "xiefeifeihu/AI-Engineering-Hub"',
+                '  repository: "xiefeifeihu/AI-Engineering-Standards"',
+                1,
+            ).replace(
+                '  repository: "xiefeifeihu/AI-Engineering-Standards"\n  deployment_kind:',
+                '  repository: "xiefeifeihu/AI-Engineering-Hub"\n  deployment_kind:',
+            )
+            (proj / "engineering-manifest.yaml").write_text(manifest_tpl, encoding="utf-8")
+
+            # 2. Simulate missing git CLI (`FileNotFoundError`) -> UNVERIFIABLE_NO_GIT / CONTAINER_GIT_UNAVAILABLE (NO false MATCH or MISMATCH!)
+            with mock.patch("tools.standards_sync.core.subprocess.run", side_effect=FileNotFoundError("git not found")):
+                id_res = resolve_runtime_standards_identity(project_root=proj, standards_root=std_mount)
+                self.assertEqual(id_res["locked_standards_commit"], locked_commit)
+                self.assertEqual(id_res["standards_actual_commit"], "UNVERIFIED")
+                self.assertEqual(id_res["standards_verification_status"], "UNVERIFIABLE_NO_GIT")
+                self.assertEqual(id_res["standards_verification_reason"], "CONTAINER_GIT_UNAVAILABLE")
+                self.assertEqual(id_res["worktree_relation"], "UNKNOWN")
+                self.assertEqual(id_res["drift_verification_status"], "UNKNOWN")
+                self.assertFalse(id_res["release_gate_satisfied"])
+
+                # verify_project_lock MUST return NOT_VERIFIABLE (not false BLOCK_MISMATCH/UNTAGGED_OR_MISSING_TAG!)
+                v_res = verify_project_lock(project_root=proj, standards_root=std_mount)
+                self.assertEqual(v_res["status"], "NOT_VERIFIABLE")
+                self.assertEqual(v_res["standards_actual_commit"], "UNVERIFIED")
+                self.assertEqual(v_res["standards_verification_status"], "UNVERIFIABLE_NO_GIT")
+                self.assertEqual(v_res["standards_verification_reason"], "CONTAINER_GIT_UNAVAILABLE")
+                self.assertEqual(v_res["drift_verification_status"], "UNKNOWN")
+                self.assertEqual(v_res["errors"], [])
+
+                # 3. Trusted read-only artifact SHA-256 manifest without Git -> MATCH when valid, MISMATCH when tampered
+                ver_sha = hashlib.sha256((std_mount / "VERSION").read_bytes()).hexdigest()
+                art_ok = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_artifact_manifest={
+                        "commit_sha": locked_commit,
+                        "source": "TRUSTED_ARTIFACT_DIGEST",
+                        "files_sha256": {"VERSION": ver_sha},
+                    },
+                )
+                self.assertEqual(art_ok["standards_verification_status"], "MATCH")
+                self.assertEqual(art_ok["drift_verification_status"], "MATCH")
+                self.assertEqual(art_ok["standards_actual_commit"], locked_commit)
+                self.assertTrue(art_ok["release_gate_satisfied"])
+
+                art_bad = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_artifact_manifest={
+                        "commit_sha": locked_commit,
+                        "source": "TRUSTED_ARTIFACT_DIGEST",
+                        "files_sha256": {"VERSION": "0" * 64},
+                    },
+                )
+                self.assertEqual(art_bad["standards_verification_status"], "MISMATCH")
+                self.assertEqual(art_bad["drift_verification_status"], "MISMATCH")
+                self.assertFalse(art_bad["release_gate_satisfied"])
+
+                # 4. Independent host verification record preserves explicit evidence_source alongside container UNVERIFIABLE_NO_GIT
+                host_obs = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    host_verification_record={
+                        "evidence_source": "host-git-audit-2026-12-18",
+                        "observed_at": "2026-12-18T03:00:00Z",
+                        "host_actual_commit": "91b13230e8be2866866b55f15f982ecf0c67d6fc",
+                        "worktree_relation": "UPSTREAM_NEWER_RELEASE_LOCKED_SNAPSHOT",
+                        "drift_status": "MISMATCH",
+                    },
+                )
+                self.assertEqual(host_obs["standards_verification_status"], "UNVERIFIABLE_NO_GIT")
+                self.assertIsNotNone(host_obs["host_drift_observation"])
+                self.assertEqual(host_obs["host_drift_observation"]["evidence_source"], "host-git-audit-2026-12-18")
+                self.assertEqual(host_obs["host_drift_observation"]["drift_status"], "MISMATCH")
+
+        # 5. Live CLI `standards_sync/cli.py runtime-identity` runs cleanly on Standards repo itself
+        p_ri = subprocess.run(
+            [sys.executable, str(ROOT / "tools" / "standards_sync" / "cli.py"), "runtime-identity", "--project-root", str(ROOT)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        self.assertIn(p_ri.returncode, (0, 1, 2), p_ri.stderr)
+        ri_data = json.loads(p_ri.stdout)
+        for req_key in (
+            "locked_standards_commit",
+            "standards_source",
+            "standards_actual_commit",
+            "standards_verification_status",
+            "standards_verification_reason",
+            "worktree_relation",
+            "drift_verification_status",
+        ):
+            self.assertIn(req_key, ri_data)
 
 
 if __name__ == "__main__":

@@ -377,10 +377,17 @@ def run_git(repo_dir: Path, args: List[str], timeout: int = 10) -> Tuple[int, st
             timeout=timeout,
         )
         return res.returncode, (res.stdout or "").strip(), (res.stderr or "").strip()
+    except FileNotFoundError as fnf:
+        return 127, "", f"CONTAINER_GIT_UNAVAILABLE: {fnf}"
     except subprocess.TimeoutExpired as te:
         return 124, "", f"TIMEOUT: {te}"
     except Exception as e:
         return 128, "", f"GIT_EXECUTION_NOT_VERIFIABLE: {e}"
+
+
+def is_git_unavailable_error(rc: int, stderr: str) -> bool:
+    """Detect missing git CLI (e.g. slim production container without git installed)."""
+    return rc == 127 or "CONTAINER_GIT_UNAVAILABLE" in (stderr or "")
 
 
 def query_remote_ls_remote(
@@ -389,7 +396,7 @@ def query_remote_ls_remote(
     timeout: int = 10,
 ) -> Tuple[str, Dict[str, str], str]:
     """Run git ls-remote against remote_url to fetch heads/main and tags.
-    Returns (status, refs_map, error_msg). On network failure or timeout, returns NOT_VERIFIABLE.
+    Returns (status, refs_map, error_msg). On network failure, missing git CLI, or timeout, returns NOT_VERIFIABLE.
     """
     cmd = ["git"]
     if cwd:
@@ -413,6 +420,8 @@ def query_remote_ls_remote(
                 sha, ref_name = parts
                 refs[ref_name] = sha
         return "PASS", refs, ""
+    except FileNotFoundError as fnf:
+        return "NOT_VERIFIABLE", {}, f"CONTAINER_GIT_UNAVAILABLE: {fnf}"
     except subprocess.TimeoutExpired:
         return "NOT_VERIFIABLE", {}, "Network timeout querying remote tags"
     except Exception as e:
@@ -987,32 +996,75 @@ def verify_project_lock(
         except Exception as e:
             errors.append(f"MANIFEST_PARSE_ERROR: {e}")
 
-    # Verify against local Standards repository tags
+    # Verify against local Standards repository tags (F11: distinguish missing git CLI from tag mismatch!)
+    git_cli_unavailable = False
     if std_root.exists() and (std_root / ".git").exists():
-        rc_t, actual_tag_obj, _ = run_git(std_root, ["rev-parse", f"refs/tags/{tag}"])
-        if rc_t != 0:
-            errors.append(f"UNTAGGED_OR_MISSING_TAG: Tag '{tag}' does not exist in Standards repository")
-        elif actual_tag_obj != tag_obj_sha:
-            errors.append(
-                f"TAG_OBJECT_DRIFT_BLOCKED: Locked tag_object_sha ({tag_obj_sha}) != repository tag object ({actual_tag_obj})"
-            )
+        rc_t, actual_tag_obj, err_t = run_git(std_root, ["rev-parse", f"refs/tags/{tag}"])
+        if is_git_unavailable_error(rc_t, err_t):
+            git_cli_unavailable = True
+        else:
+            if rc_t != 0:
+                errors.append(f"UNTAGGED_OR_MISSING_TAG: Tag '{tag}' does not exist in Standards repository")
+            elif actual_tag_obj != tag_obj_sha:
+                errors.append(
+                    f"TAG_OBJECT_DRIFT_BLOCKED: Locked tag_object_sha ({tag_obj_sha}) != repository tag object ({actual_tag_obj})"
+                )
 
-        rc_p, actual_peeled, _ = run_git(std_root, ["rev-parse", f"refs/tags/{tag}^{{commit}}"])
-        if rc_p != 0:
-            errors.append(f"INVALID_PEELED_COMMIT: Cannot resolve commit for tag '{tag}'")
-        elif actual_peeled != peeled_commit:
-            errors.append(
-                f"PEELED_COMMIT_DRIFT_BLOCKED: Locked peeled_commit ({peeled_commit}) != tag peeled commit ({actual_peeled})"
-            )
+            rc_p, actual_peeled, err_p = run_git(std_root, ["rev-parse", f"refs/tags/{tag}^{{commit}}"])
+            if is_git_unavailable_error(rc_p, err_p):
+                git_cli_unavailable = True
+            elif rc_p != 0:
+                errors.append(f"INVALID_PEELED_COMMIT: Cannot resolve commit for tag '{tag}'")
+            elif actual_peeled != peeled_commit:
+                errors.append(
+                    f"PEELED_COMMIT_DRIFT_BLOCKED: Locked peeled_commit ({peeled_commit}) != tag peeled commit ({actual_peeled})"
+                )
 
-        rc_v, actual_ver, _ = run_git(std_root, ["show", f"{peeled_commit}:VERSION"])
-        if rc_v == 0 and actual_ver.strip().lstrip("v") != version:
-            errors.append(
-                f"COMMIT_VERSION_MISMATCH: VERSION at {peeled_commit} is '{actual_ver.strip()}', expected '{version}'"
-            )
+            if not git_cli_unavailable:
+                rc_v, actual_ver, err_v = run_git(std_root, ["show", f"{peeled_commit}:VERSION"])
+                if is_git_unavailable_error(rc_v, err_v):
+                    git_cli_unavailable = True
+                elif rc_v == 0 and actual_ver.strip().lstrip("v") != version:
+                    errors.append(
+                        f"COMMIT_VERSION_MISMATCH: VERSION at {peeled_commit} is '{actual_ver.strip()}', expected '{version}'"
+                    )
 
     # Check remote latest status
     is_self_repo = _is_self_standards_repo(project_root, std_root)
+    if git_cli_unavailable:
+        if errors:
+            return {
+                "status": "BLOCK",
+                "remote_latest_status": "NOT_VERIFIABLE",
+                "locked_standards_commit": peeled_commit,
+                "standards_actual_commit": "UNVERIFIED",
+                "standards_verification_status": "UNVERIFIABLE_NO_GIT",
+                "standards_verification_reason": "CONTAINER_GIT_UNAVAILABLE",
+                "worktree_relation": "UNKNOWN",
+                "drift_verification_status": "UNKNOWN",
+                "lock": lock,
+                "errors": errors,
+            }
+        return {
+            "status": "NOT_VERIFIABLE",
+            "remote_latest_status": "NOT_VERIFIABLE",
+            "offline_verified_lock": False,
+            "locked_standards_commit": peeled_commit,
+            "standards_source": "STANDARDS_LOCK_JSON_ONLY",
+            "standards_actual_commit": "UNVERIFIED",
+            "standards_verification_status": "UNVERIFIABLE_NO_GIT",
+            "standards_verification_reason": "CONTAINER_GIT_UNAVAILABLE",
+            "worktree_relation": "UNKNOWN",
+            "drift_verification_status": "UNKNOWN",
+            "lock": lock,
+            "errors": [],
+            "note": (
+                "git CLI is unavailable in this runtime environment (e.g. slim container). "
+                "Locked lock/manifest schema binding was verified from standards.lock.json, but mounted Standards "
+                "commit identity and drift could not be verified (UNVERIFIABLE_NO_GIT; neither MATCH nor MISMATCH fabricated)."
+            ),
+        }
+
     remote_info = discover_latest_official_tag(
         standards_root=std_root,
         remote_url=remote_url,
@@ -5406,3 +5458,274 @@ def rollback_lock(
         "status": "ROLLED_BACK",
         "lock": rolled_back_lock,
     }
+
+
+def _sha256_file_readonly(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(65536), b""):
+            h.update(chunk)
+    return h.hexdigest().lower()
+
+
+def resolve_runtime_standards_identity(
+    project_root: Path,
+    standards_root: Optional[Path] = None,
+    *,
+    trusted_artifact_manifest: Optional[Dict[str, Any]] = None,
+    trusted_build_identity: Optional[Dict[str, Any]] = None,
+    host_verification_record: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Resolve Standards runtime identity honestly across host and slim no-Git containers (STD-012 / F11).
+
+    Contract guarantees:
+      1. `locked_standards_commit` comes exclusively from consumer `standards.lock.json`.
+      2. Actual mounted Standards identity is verified only via independent credible sources
+         (Git CLI, verified read-only artifact SHA-256 manifest, verified build identity, or
+         independent host verification record).
+      3. When Git CLI is unavailable (`FileNotFoundError`) and no trusted alternative exists:
+         - `standards_actual_commit = "UNVERIFIED"`
+         - `standards_verification_status = "UNVERIFIABLE_NO_GIT"`
+         - `standards_verification_reason = "CONTAINER_GIT_UNAVAILABLE"`
+         - `worktree_relation = "UNKNOWN"`
+         - `drift_verification_status = "UNKNOWN"`
+         - `release_gate_satisfied = False`
+         NEVER fabricates `MATCH`, NEVER fabricates `DIRTY`/`MISMATCH`, and NEVER claims no drift.
+      4. Explicitly separates `drift_verification_status` into `MATCH`, `MISMATCH`, `UNKNOWN`.
+      5. Verified host-side drift observations may be reported separately with explicit `evidence_source`.
+    """
+    project_root = Path(project_root).resolve()
+    std_root = resolve_standards_root(standards_root)
+    lock_path = project_root / "standards.lock.json"
+
+    result: Dict[str, Any] = {
+        "locked_standards_commit": None,
+        "locked_standards_tag": None,
+        "locked_standards_version": None,
+        "standards_source": "MISSING_LOCK",
+        "standards_actual_commit": "UNVERIFIED",
+        "standards_verification_status": "UNKNOWN",
+        "standards_verification_reason": "STANDARDS_LOCK_MISSING",
+        "worktree_relation": "UNKNOWN",
+        "drift_verification_status": "UNKNOWN",
+        "release_gate_satisfied": False,
+        "host_drift_observation": None,
+        "errors": [],
+    }
+
+    if not lock_path.exists():
+        result["errors"].append("MISSING_STANDARDS_LOCK: standards.lock.json not found in project root")
+        return result
+
+    try:
+        lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    except Exception as exc:
+        result["standards_verification_reason"] = "CORRUPT_STANDARDS_LOCK"
+        result["errors"].append(f"CORRUPT_STANDARDS_LOCK: {exc}")
+        return result
+
+    locked_commit = str(lock.get("peeled_commit") or "").strip()
+    locked_tag = str(lock.get("tag") or "").strip()
+    locked_version = str(lock.get("version") or "").strip()
+    locked_tag_obj = str(lock.get("tag_object_sha") or "").strip()
+
+    result["locked_standards_commit"] = locked_commit or None
+    result["locked_standards_tag"] = locked_tag or None
+    result["locked_standards_version"] = locked_version or None
+
+    if not re.fullmatch(r"[0-9a-f]{40}", locked_commit):
+        result["standards_verification_status"] = "MISMATCH"
+        result["standards_verification_reason"] = "INVALID_LOCKED_STANDARDS_COMMIT"
+        result["drift_verification_status"] = "UNKNOWN"
+        result["errors"].append(f"INVALID_LOCKED_STANDARDS_COMMIT: {locked_commit!r}")
+        return result
+
+    # Parse optional independent host-side verification record (always reported with explicit evidence_source)
+    if isinstance(host_verification_record, dict):
+        ev_source = str(host_verification_record.get("evidence_source") or "").strip()
+        host_commit = str(host_verification_record.get("host_actual_commit") or "").strip()
+        host_obs_at = str(host_verification_record.get("observed_at") or "").strip()
+        if ev_source and re.fullmatch(r"[0-9a-f]{40}", host_commit) and host_obs_at:
+            host_drift = str(host_verification_record.get("drift_status") or "").strip().upper()
+            if host_drift not in ("MATCH", "MISMATCH", "UNKNOWN"):
+                host_drift = "MATCH" if host_commit == locked_commit else "MISMATCH"
+            result["host_drift_observation"] = {
+                "evidence_source": ev_source,
+                "observed_at": host_obs_at,
+                "host_actual_commit": host_commit,
+                "worktree_relation": str(host_verification_record.get("worktree_relation") or "UNKNOWN").strip(),
+                "drift_status": host_drift,
+            }
+
+    # Helper to verify trusted read-only artifact digest manifest (no Git required!)
+    def _try_trusted_artifact_manifest() -> bool:
+        if not isinstance(trusted_artifact_manifest, dict):
+            return False
+        m_commit = str(trusted_artifact_manifest.get("commit_sha") or "").strip()
+        files_map = trusted_artifact_manifest.get("files_sha256")
+        m_source = str(trusted_artifact_manifest.get("source") or "TRUSTED_ARTIFACT_DIGEST").strip()
+        if not re.fullmatch(r"[0-9a-f]{40}", m_commit) or not isinstance(files_map, dict) or not files_map:
+            result["errors"].append("INVALID_TRUSTED_ARTIFACT_MANIFEST")
+            return False
+        if not std_root.exists():
+            result["errors"].append(f"STANDARDS_ROOT_MISSING: {std_root}")
+            return False
+        resolved_std = std_root.resolve()
+        for rel_p, exp_sha in files_map.items():
+            rel_clean = str(rel_p).strip().replace("\\", "/")
+            if not rel_clean or rel_clean.startswith("/") or ".." in rel_clean.split("/"):
+                result["errors"].append(f"ARTIFACT_MANIFEST_INVALID_PATH: {rel_p!r}")
+                return False
+            exp_clean = str(exp_sha or "").strip().lower()
+            if exp_clean.startswith("sha256:"):
+                exp_clean = exp_clean[7:].strip()
+            if not re.fullmatch(r"[0-9a-f]{64}", exp_clean):
+                result["errors"].append(f"ARTIFACT_MANIFEST_INVALID_SHA256: {rel_p!r}")
+                return False
+            target = resolved_std / rel_clean
+            if not target.exists() or not target.is_file() or target.is_symlink():
+                result["standards_source"] = m_source
+                result["standards_actual_commit"] = "UNVERIFIED"
+                result["standards_verification_status"] = "MISMATCH"
+                result["standards_verification_reason"] = "ARTIFACT_FILE_MISSING_OR_SYMLINK"
+                result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+                result["drift_verification_status"] = "MISMATCH"
+                result["release_gate_satisfied"] = False
+                result["errors"].append(f"ARTIFACT_FILE_MISSING_OR_SYMLINK: {rel_clean}")
+                return True
+            actual_sha = _sha256_file_readonly(target)
+            if actual_sha != exp_clean:
+                result["standards_source"] = m_source
+                result["standards_actual_commit"] = "UNVERIFIED"
+                result["standards_verification_status"] = "MISMATCH"
+                result["standards_verification_reason"] = "ARTIFACT_DIGEST_MISMATCH"
+                result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+                result["drift_verification_status"] = "MISMATCH"
+                result["release_gate_satisfied"] = False
+                result["errors"].append(
+                    f"ARTIFACT_DIGEST_MISMATCH: '{rel_clean}' expected={exp_clean}, actual={actual_sha}"
+                )
+                return True
+
+        result["standards_source"] = m_source
+        result["standards_actual_commit"] = m_commit
+        if m_commit == locked_commit:
+            result["standards_verification_status"] = "MATCH"
+            result["standards_verification_reason"] = "TRUSTED_ARTIFACT_DIGEST_VERIFIED"
+            result["worktree_relation"] = "EXACT_LOCK_MATCH"
+            result["drift_verification_status"] = "MATCH"
+            result["release_gate_satisfied"] = True
+        else:
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "ARTIFACT_COMMIT_MISMATCH"
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+        return True
+
+    # Helper to verify trusted build identity record (baked into container build metadata)
+    def _try_trusted_build_identity() -> bool:
+        if not isinstance(trusted_build_identity, dict):
+            return False
+        b_commit = str(trusted_build_identity.get("standards_commit") or trusted_build_identity.get("commit_sha") or "").strip()
+        b_source = str(trusted_build_identity.get("source") or "TRUSTED_BUILD_IDENTITY").strip()
+        b_verified = trusted_build_identity.get("integrity_verified") is True
+        if not re.fullmatch(r"[0-9a-f]{40}", b_commit) or not b_verified:
+            return False
+        result["standards_source"] = b_source
+        result["standards_actual_commit"] = b_commit
+        if b_commit == locked_commit:
+            result["standards_verification_status"] = "MATCH"
+            result["standards_verification_reason"] = "TRUSTED_BUILD_IDENTITY_VERIFIED"
+            result["worktree_relation"] = "EXACT_LOCK_MATCH"
+            result["drift_verification_status"] = "MATCH"
+            result["release_gate_satisfied"] = True
+        else:
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "BUILD_IDENTITY_COMMIT_MISMATCH"
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+        return True
+
+    # Primary path: inspect mounted Standards repository via Git CLI when available
+    git_unavailable = False
+    if std_root.exists() and (std_root / ".git").exists():
+        rc_head, actual_head, err_head = run_git(std_root, ["rev-parse", "HEAD"])
+        if is_git_unavailable_error(rc_head, err_head):
+            git_unavailable = True
+        elif rc_head == 0 and re.fullmatch(r"[0-9a-f]{40}", actual_head):
+            result["standards_source"] = "GIT_WORKTREE"
+            result["standards_actual_commit"] = actual_head
+            rc_st, porcelain, err_st = run_git(std_root, ["status", "--porcelain"])
+            is_dirty = (rc_st == 0 and bool(porcelain))
+            if is_dirty:
+                result["standards_verification_status"] = "MISMATCH"
+                result["standards_verification_reason"] = "STANDARDS_WORKTREE_DIRTY"
+                result["worktree_relation"] = "DIRTY_WORKTREE"
+                result["drift_verification_status"] = "MISMATCH"
+                result["release_gate_satisfied"] = False
+                return result
+            if actual_head == locked_commit:
+                result["standards_verification_status"] = "MATCH"
+                result["standards_verification_reason"] = "VERIFIED_EXACT_MATCH"
+                result["worktree_relation"] = "EXACT_LOCK_MATCH"
+                result["drift_verification_status"] = "MATCH"
+                result["release_gate_satisfied"] = True
+                return result
+            # Check if locked tag exists with exact four-tuple and is an ancestor of current clean HEAD
+            rc_to, repo_tag_obj, _ = run_git(std_root, ["rev-parse", f"refs/tags/{locked_tag}"])
+            rc_tp, repo_peeled, _ = run_git(std_root, ["rev-parse", f"refs/tags/{locked_tag}^{{commit}}"])
+            rc_anc, _, _ = run_git(std_root, ["merge-base", "--is-ancestor", locked_commit, actual_head])
+            if (
+                rc_to == 0
+                and rc_tp == 0
+                and repo_tag_obj == locked_tag_obj
+                and repo_peeled == locked_commit
+                and rc_anc == 0
+            ):
+                result["standards_verification_status"] = "MATCH"
+                result["standards_verification_reason"] = "UPSTREAM_NEWER_RELEASE_LOCKED_SNAPSHOT"
+                result["worktree_relation"] = "UPSTREAM_NEWER_RELEASE_LOCKED_SNAPSHOT"
+                result["drift_verification_status"] = "MATCH"
+                result["release_gate_satisfied"] = True
+                return result
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "STANDARDS_COMMIT_MISMATCH"
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+            return result
+    else:
+        # Check whether git exists at all if standards_root is a read-only non-.git export
+        rc_probe, _, err_probe = run_git(std_root if std_root.exists() else project_root, ["--version"])
+        if is_git_unavailable_error(rc_probe, err_probe):
+            git_unavailable = True
+
+    # Git unavailable or non-.git read-only mount: evaluate trusted non-Git alternatives first
+    if _try_trusted_artifact_manifest():
+        return result
+    if _try_trusted_build_identity():
+        return result
+
+    if git_unavailable:
+        result["standards_source"] = "READONLY_MOUNT_NO_GIT" if std_root.exists() else "STANDARDS_LOCK_JSON_ONLY"
+        result["standards_actual_commit"] = "UNVERIFIED"
+        result["standards_verification_status"] = "UNVERIFIABLE_NO_GIT"
+        result["standards_verification_reason"] = "CONTAINER_GIT_UNAVAILABLE"
+        result["worktree_relation"] = "UNKNOWN"
+        result["drift_verification_status"] = "UNKNOWN"
+        result["release_gate_satisfied"] = False
+        return result
+
+    # Git exists, but mounted Standards directory has no `.git` and no trusted artifact/build identity
+    result["standards_source"] = "READONLY_MOUNT_NO_GIT_METADATA" if std_root.exists() else "STANDARDS_ROOT_MISSING"
+    result["standards_actual_commit"] = "UNVERIFIED"
+    result["standards_verification_status"] = "NOT_VERIFIABLE"
+    result["standards_verification_reason"] = (
+        "NO_GIT_METADATA_AND_NO_TRUSTED_ALTERNATIVE" if std_root.exists() else "STANDARDS_ROOT_NOT_MOUNTED"
+    )
+    result["worktree_relation"] = "UNKNOWN"
+    result["drift_verification_status"] = "UNKNOWN"
+    result["release_gate_satisfied"] = False
+    return result

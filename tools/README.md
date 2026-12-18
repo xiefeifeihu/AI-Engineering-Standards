@@ -6,7 +6,7 @@
 
 | 工具入口 | 中文职责 | 读写范围 |
 |---|---|---|
-| `standards_sync/cli.py` | 官方版本发现、精确锁核验、差异与兼容性分析、候选升级、晋升、回滚与事务中断恢复 | 诊断命令只读；候选写入 `.artifacts/standards_upgrade/`；promote/rollback/recover-tx 协同维护 Lock 与 Manifest |
+| `standards_sync/cli.py` | 官方版本发现、精确锁核验、差异与兼容性分析、候选升级、晋升、回滚、事务中断恢复与无 Git 容器运行身份核验 (`runtime-identity`) | 诊断命令只读；候选写入 `.artifacts/standards_upgrade/`；promote/rollback/recover-tx 协同维护 Lock 与 Manifest |
 | `validate-documentation-collection.py` | 正式文档集合、Frontmatter、主入口、链接、锚点和审批引用校验 | 只读 |
 | `validate-schemas.py` | JSON Schema 与样例验证 | 只读 |
 | `generate_engineering_baseline.py` | 生成工程当前权威基线综合视图 | 写入指定工程的 `docs/当前权威基线.md` 和机器报告 |
@@ -17,7 +17,7 @@
 | `verify_consumer_ci_gate()` | 通过 GitHub Actions API 与原始执行报告核验消费端 CI Job 真实执行结果（防虚假通过与跳过） | 只读核验 |
 | `validate_test_coverage.py` | 测试覆盖与证据契约校验 | 只读 |
 | `validate_two_stage_release.py` | 两阶段发布证据契约校验 | 只读 |
-| `validate_shared_infra_cutover.py` | `STD-002 v2.0.0` 共享基础设施切换五层门禁校验（根 Schema、`#/$defs/effective_gate`、受控目录实体证据、F04–F07、跨仓 8+2 追加式联合证据、组件冒烟证明范围、批准实体核验与 `18317`/`18318` 监听观测分类） | 只读 |
+| `validate_shared_infra_cutover.py` | `STD-002 v2.0.0` 共享基础设施切换五层门禁校验（根 Schema、`#/$defs/effective_gate`、多子目录受控边界 F10、F04–F09 用例归属/运行配置/精确不变量与 M4 复用核验、`merge-joint` 跨仓 8+2 只读合并 CLI、批准实体核验与 `18317`/`18318` 监听观测分类） | 校验只读；`merge-joint` 仅写入 `--evidence-root` 内指定的新输出文件（不改原件） |
 | `check-shared-inference.py` | 共享推理端点合规探测及 `18317`/`18318` 监听进程/命令行/回环转发目标严格分类 | 只读 |
 | `cleanup_audit.py` | 工作区与制品清理审计 | 只读审计；不得绕过人工授权删除数据 |
 
