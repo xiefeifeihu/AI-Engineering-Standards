@@ -183,3 +183,18 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 - **基础资源实体 Schema**：[`schemas/resource.schema.json`](../../schemas/resource.schema.json)
 - **迁移实施指南（`v3.2.0`）**：[`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`](../../docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md)
 - **历史隧道废弃通告**：[`deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md`](../../deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)
+
+---
+
+## 7. 分布式云锚点与跨架构无状态算力节点扩展契约 (`PERSONAL_LOCAL` 零费用私网拓扑)
+
+在 `PERSONAL_LOCAL` 模式下，当个人终端包含多台间歇性在线或移动热点算力 PC 时，允许将常驻控制面与重型算力面按以下契约解耦，同时保持全部既有属主与安全红线不变：
+
+1. **常驻控制锚点 (`CLOUD_CONTROL_ANCHOR`)**：
+   - `AI-Engineering-Hub` 主控制面、同机独立回环 `hub-vault-owner`（`127.0.0.1:8443` mTLS，Hub 主应用容器零明文目录挂载）以及 `AI-KB Control Center` 主控制面与轻量化混合检索层（`PostgreSQL + pgvector + FTS` + 同机轻量单句查询向量编码器）允许同机部署于 24×7 常驻私网云锚点（如 `oci-161`），消除多终端 SQLite / 索引库双写分裂。
+   - **零费用与存储水位红线**：云锚点 **MUST** 严格运行于零费用免费配额（如 Oracle Always Free 200 GB 块存储上限）之内，**MUST NOT** 新建超额云盘或任何付费云资源；云锚点必须实施 Docker 日志轮转与磁盘高水位硬阻断（如 `50 GB` 告警 / `65 GB` 阻断大附件上传）。
+   - **知识主权与外发守门不变量**：`AI-KB` 在云锚点上继续独占执行 `external_ai_policy`（`hub_override_forbidden=true`），`LOCAL_ONLY` 资料在全部本地 PC 离线时 **MUST NOT** 外发至 `cpa-cloud`，且 Owner 网页人工审批唯一性保持不变。
+2. **多架构无状态重算力节点 (`STATELESS_COMPUTE_WORKER`)**：
+   - 重存储模型权重（如 48 GB Ollama GGUF）、GPU 推理/视觉/OCR、大文档深度解析与批量向量化保留在跨架构（`x86_64` / `aarch64`）无状态算力 PC Worker 上按需执行；老旧终端可作为零后端纯 Web 浏览器使用端接入。
+   - Worker 领单 **MUST** 采用有界短租约（如 `60s` TTL + `20s` 心跳，休眠失联自动归还云端队列）及本地持久化 `Outbox` + `task_run_id`/`settlement_key` 幂等回传；多 Worker 并存时 `cpa-local` OAuth 令牌刷新 **MUST** 受控于 Hub 全局单活跃刷新租约。
+   - 算力 PC 永久退役重置前，**MUST** 通过退役自检脚本（`decommission-pc.ps1`）完成代码推送核验、`Outbox` 排空、云端三副本加密灾备哈希对齐及节点凭证吊销。

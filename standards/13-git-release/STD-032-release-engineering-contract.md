@@ -63,6 +63,18 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
    - `TIER_2_INFRA_OR_COST` **MUST** 严格执行两步制：第一步仅完成只读预检、变更准备与离线/隔离验证并输出回执；第二步 **MUST** 暂停并获得 Owner 对精确变更范围、成本/影响评估与回滚预案的单独明确审批后，方可执行真实生产切换、跨仓写入、付费调用或正式 Tag 签发。
 5. **边界不变量**：条件预授权自动发布仅覆盖已授权的 `PERSONAL_LOCAL` 日常应用补丁技术交付，**MUST NOT** 自动标记 `HUMAN_ACCEPTED`，且 **MUST NOT** 降低 `MAINTAINER_RELEASE` 或 `HIGH_ASSURANCE` 的任何既有审批与审计要求。
 
+<a id="distributed-cloud-anchor-and-hotspot-guard"></a>
+#### 1.3.2 分布式云锚点蓝绿切流、手机热点硬熔断 (`HOTSPOT_TRAFFIC_GUARD`) 与 3-2-1 加密灾备契约
+
+1. **手机热点四重流量硬熔断 (`HOTSPOT_TRAFFIC_GUARD`)**：
+   - **默认 Fail-Closed 分级**：移动/多架构算力 Worker 仅在活动网卡为物理非 USB 有线以太网，或 Wi-Fi SSID（去首尾空格、不区分大小写）命中已登记白名单（含 `xiefeifeihu`、含 `zhoupa1188`、精确为 `301` 或 `301-5G`、含 `SXHZ`/`SXHZJF`/`圣翔`）且未触发热点否决项时判定为 `UNMETERED`；其余网络 **MUST** 一律归为 `METERED_HOTSPOT`。
+   - **同名手机热点一票否决 (`HOTSPOT_VETO_OVERRIDES_SSID = true`)**：凡命中操作系统计费连接标记（`NetworkCostType != Unrestricted`）、USB RNDIS/Remote NDIS 共享网卡、蓝牙 PAN/WWAN，或默认网关落入手机热点网段（`172.20.10.0/28`、`192.168.43.0/24`、`192.168.42.0/24`、`192.168.137.0/24`，除非同时匹配已信任固定路由器硬件 `BSSID`），**MUST** 无条件否决 SSID 白名单并强制锁定为 `METERED_HOTSPOT`。
+   - **热点模式硬限制**：`METERED_HOTSPOT` 模式下后台模型拉取、灾备镜像下载、大体积原始附件（`> 256 KB`）同步流量 **MUST** 为 **`0 B`**；Worker 按北京时间自然日累计业务收发总字节（`tx_bytes + rx_bytes`），满 **`500 MB/天`（`524,288,000` 字节）** **MUST** 立即触发 `HOTSPOT_DAILY_CAP_CIRCUIT_OPEN` 本地硬熔断暂停接单。
+2. **3-2-1 全自动离线密钥加密灾备**：
+   - 云锚点 **MUST** 定时（如每 6 小时）对控制面 SQLite、PostgreSQL (`pgvector`)、独立 Vault 状态与原件仓执行在线原子快照，经独立离线公钥（如 `age` / `AES-256-GCM`，解密私钥仅由 Owner 本地保管、不落远端备份机）加密后同步至至少两台异机私网节点（14 天滚动保留，零 PC 热点流量消耗），并由处于 `UNMETERED` 宽带的 PC 机会式拉取冷备镜像。
+3. **蓝绿灰度四场景终验切流**：
+   - 分布式控制面切换前 **MUST** 先通过灰度私有域名（如 `hub-next.in` / `kb-next.in`）完成四项真实端到端场景验收：① 全 PC 离线时的 24×7 混合向量检索与异步排单；② Worker 上线自动追平与 `60s` 断连租约回收；③ 热点 `500 MB` 硬熔断与同名热点网关一票否决；④ 加密灾备包异机完整解密恢复校验。四项全 `PASS` 后方可切换正式域名并保留 5 秒网关回切能力。
+
 2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
    - **适用场景**：多人协同开发工程。
    - **协作机制**：标准本身不要求 PR。可由有权限的 Maintainer 在现有仓库规则下把受审代码提交到 `main`，依赖独立 `main` CI 与真实维护者授权发布；组织现存强制代码审查或分支保护不得绕过。团队审批和生产发布权限不得因取消 PR 而被取消。
