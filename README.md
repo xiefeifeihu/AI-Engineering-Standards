@@ -124,3 +124,9 @@
 ## 5. 废弃资料归档（Deprecated）
 
 - [`Cloud CPA 隧道旧管理脚本废弃说明`](./deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)（替代脚本：`scripts/cpa/cloud-cpa-tunnel.cmd`）
+
+---
+
+## 6. 待审跨工程架构演进提案（`PROPOSED` / `CANDIDATE`）
+
+- [`分布式云端控制锚点、多架构无状态算力节点与热点省流硬熔断契约提案 (Std-032)`](./docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md)：定义 `oci-161` 24×7 轻量权威锚点、跨 Intel/AMD/ARM 无状态 PC Worker、手机热点 `500 MB/天` 四重硬熔断（含 SSID 白名单与热点网段一票否决）、云内免流量 3-2-1 自动加密备份与临时主力机（`sxhz-xw`）安全退役契约（待独立评审与 Owner 指令后实施）。

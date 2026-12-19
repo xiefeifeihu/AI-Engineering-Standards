@@ -30,7 +30,13 @@
 - **标准 8 行会话任务头与缺省兜底（[`STD-034 §17.3`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance)）**：固定 `TASK_ID`、`CHANGE_TIER`、`AUTO_RELEASE_ON_VERIFY_PASS`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`、`RECEIPT_REQUIRED`、`RECEIPT_FORMAT`、`RETURN_TO_MAINLINE`；人工自然语言或自生成任务未带完整任务头时按安全默认推断（默认 `AUTO_RELEASE_ON_VERIFY_PASS=false`，涉 `TIER_2` 自动升档），仅在风险级别或部署权限存在真实歧义时咨询 Owner。
 - **固定回执与反馈提示词（[`STD-034 §17.4`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance) / [`STD-020`](./standards/16-handoff/STD-020-Cross-Session-Handoff.md)）**：按 `RECEIPT_REQUIRED=true|false` 决定是否输出回执，默认使用 `COMPACT_5_FACTS`（`IDENTITY`、`VERIFICATION`、`CHANGES_AND_ROOT_CAUSE`、`ROLLBACK_POINT`、`BLOCKERS_AND_NEXT`），冗长明细落盘 `.artifacts/` JSON；需另一 AI 会话评审或跟进时，必须直接输出自带 8 行任务头与明确 `RECEIPT_REQUIRED` 的可复制反馈提示词代码块。
 
-## 5. 核心校验入口
+## 5. 待审分布式云锚点与热点流量硬熔断演进边界（`Std-032` · `PROPOSED`）
+
+- **状态分层与冻结纪律**：跨工程分布式演进提案 [`docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md`](./docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md)（联动 `HUB-042`、`AIKB-040`）当前处于 `PROPOSED` / `CANDIDATE`（待独立 ChatGPT 架构评审与 Owner 指令实施）；在五轨切流全绿前，**严禁将候选拓扑冒充现网已生效基线**，并保持实施前业务写入冻结（不上传新文档、不触发正式问答与配置变更）。
+- **零费用与容量红线**：严禁在主 Oracle Cloud 租户新建任何块存储卷（现有 `oci-161` + `oci-168` + `oci-140` 已占满 Always Free 200 GB 上限，统一复用 `oci-161` 现有空闲磁盘）或收费资源；`hub-vault-owner` 上云后仍严格绑定本机回环 `127.0.0.1:8443` mTLS，云间 6 小时热备（`oci-161 -> oci-168 / oci-140`）与 PC 冷备必须强加密落盘。
+- **热点省流四重硬熔断（`HOTSPOT_TRAFFIC_GUARD`）**：移动/异构算力 Worker（如 `XFFHJ`）默认 Fail-Closed；仅物理有线网及命中白名单 SSID（含 `xiefeifeihu`、`zhoupa1188`、`SXHZ`、`SXHZJF`、`圣翔`，或精确等于 `301` / `301-5G`）具备 `UNMETERED` 候选资格，且**系统计费标志、USB RNDIS/蓝牙 PAN 与手机热点网关段（`172.20.10.0/28`、`192.168.43.0/24`、`192.168.42.0/24`、`192.168.137.0/24`）享有一票否决权**（防热点同名误放行）；`METERED_HOTSPOT` 模式下后台同步 `0 B`，单日累计业务收发满 **`500 MB`** 硬熔断暂停接单。
+
+## 6. 核心校验入口
 
 ```powershell
 python tools/validate-schemas.py
