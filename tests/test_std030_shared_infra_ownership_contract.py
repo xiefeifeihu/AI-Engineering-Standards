@@ -3549,6 +3549,298 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertNotIn('approval_status: "AI_APPROVED"', text)
         self.assertNotIn("- **CANDIDATE_STATUS**: `EFFECTIVE`", text)
 
+    def test_d2_f02_windows_8dot3_short_path_and_reparse_boundary_matrix(self) -> None:
+        """D2-F02: Canonicalize Windows 8.3 short names (RUNNER~1 vs runneradmin) while preserving
+        segment-by-segment reparse/symlink/junction checks, sibling-prefix protection, cross-drive & .. blocking,
+        and parent directory verification for uncreated output targets."""
+        import subprocess
+        import sys
+        from unittest import mock
+        import tools.validate_shared_infra_cutover as cutover_mod
+        from tools.validate_shared_infra_cutover import (
+            validate_controlled_file_path,
+            validate_controlled_target_path,
+            validate_cutover_evidence,
+        )
+
+        validator_script = str(ROOT / "tools" / "validate_shared_infra_cutover.py")
+
+        def _win32_short_path(p: Path) -> Path:
+            if sys.platform != "win32":
+                return p
+            import ctypes
+
+            buf = ctypes.create_unicode_buffer(2048)
+            res = ctypes.windll.kernel32.GetShortPathNameW(str(p), buf, len(buf))
+            if 0 < res < len(buf) and buf.value:
+                return Path(buf.value)
+            return p
+
+        # Part 1: Live Win32 8.3 short-path vs long-path E2E matrix on Windows
+        if sys.platform == "win32":
+            with tempfile.TemporaryDirectory() as tmp:
+                long_base = Path(tmp) / "long_runneradmin_dir_name"
+                long_root = long_base / "controlled-evidence-root"
+                b = self._build_multi_subdir_joint_bundle(long_root, use_cli_merge=True)
+
+                outside_long = long_base / "outside_secret_root"
+                outside_long.mkdir(parents=True, exist_ok=True)
+                outside_orig = outside_long / "original-m5-record.json"
+                outside_orig.write_bytes(b["orig_m5_file"].read_bytes())
+
+                sibling_long = long_base / "controlled-evidence-root-extra"
+                sibling_long.mkdir(parents=True, exist_ok=True)
+                sibling_orig = sibling_long / "original-m5-record.json"
+                sibling_orig.write_bytes(b["orig_m5_file"].read_bytes())
+
+                resolved_long_root = long_root.resolve(strict=True)
+                short_root = _win32_short_path(resolved_long_root)
+                long_orig = b["orig_m5_file"].resolve(strict=True)
+                short_orig = _win32_short_path(long_orig)
+                short_snap = _win32_short_path(b["snapshot_file"].resolve(strict=True))
+                short_supp = _win32_short_path(b["supplement_file"].resolve(strict=True))
+                short_list = _win32_short_path(b["listeners_file"].resolve(strict=True))
+                short_manifest = _win32_short_path(
+                    (resolved_long_root / "joint-example" / "case-ownership-manifest.json").resolve(strict=True)
+                )
+
+                # All 4 root/file combinations (short+short, long+short, short+long, long+long) MUST PASS
+                for r_label, r_arg in (("short_root", short_root), ("long_root", resolved_long_root)):
+                    for f_label, f_arg in (("short_orig", short_orig), ("long_orig", long_orig)):
+                        with self.subTest(win32_combo=f"{r_label}__{f_label}"):
+                            ok_p, _, rel_posix, reason_p = validate_controlled_file_path(
+                                r_arg, f_arg, label="M5_ORIGINAL_PATH"
+                            )
+                            self.assertTrue(ok_p, f"{r_label}/{f_label} failed: {reason_p}")
+                            self.assertEqual(rel_posix, "prod-20261216T143826Z/original-m5-record.json")
+                            ev_res = validate_cutover_evidence(
+                                snapshot=b["snapshot"],
+                                evidence_root=r_arg,
+                                evidence_digests=b["digests"],
+                                supplement_record=b["supplement"],
+                                original_m5_path=f_arg,
+                                listener_observations=b["listeners_obs"],
+                            )
+                            self.assertTrue(ev_res["overall_cutover_certified"], ev_res["physical_evidence_errors"])
+
+                # CLI merge-joint with non-existent output leaf under 8.3 short root MUST PASS
+                short_out_uncreated = short_root / "joint-example" / "short-merged-output.json"
+                p_merge = subprocess.run(
+                    [
+                        sys.executable,
+                        validator_script,
+                        "merge-joint",
+                        "--evidence-root",
+                        str(short_root),
+                        "--source",
+                        "supplemental-hub040-v0.23.3/hub-decoupling-8.json",
+                        "--source",
+                        "supplemental-aikb036-t02-t04/aikb-decoupling-2.json",
+                        "--output",
+                        str(short_out_uncreated),
+                        "--historical-evidence-status",
+                        "NOT_FOUND",
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                self.assertEqual(p_merge.returncode, 0, p_merge.stdout + p_merge.stderr)
+
+                # CLI full certification with mixed 8.3 short/long paths MUST PASS
+                p_cli = subprocess.run(
+                    [
+                        sys.executable,
+                        validator_script,
+                        str(short_snap),
+                        "--evidence-root",
+                        str(resolved_long_root),
+                        "--supplement",
+                        str(short_supp),
+                        "--original-m5",
+                        str(short_orig),
+                        "--listeners-json",
+                        str(short_list),
+                        "--case-ownership-manifest",
+                        str(short_manifest),
+                        "--json",
+                    ],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                self.assertEqual(p_cli.returncode, 0, p_cli.stdout + p_cli.stderr)
+                self.assertTrue(json.loads(p_cli.stdout)["overall_cutover_certified"])
+
+                # Sibling-prefix & outside-root via 8.3 short paths MUST FAIL
+                for neg_label, neg_path in (
+                    ("short_sibling", _win32_short_path(sibling_orig)),
+                    ("long_sibling", sibling_orig),
+                    ("short_outside", _win32_short_path(outside_orig)),
+                ):
+                    with self.subTest(win32_negative=neg_label):
+                        ok_n, _, _, reason_n = validate_controlled_file_path(
+                            short_root, neg_path, label="M5_ORIGINAL_PATH"
+                        )
+                        self.assertFalse(ok_n)
+                        self.assertIn("OUTSIDE_EVIDENCE_ROOT", reason_n)
+
+                # NTFS junction accessed via 8.3 short path MUST STILL FAIL with REPARSE_POINT_FORBIDDEN
+                junc_dir = resolved_long_root / "long_junction_escape_dir"
+                mk = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(junc_dir), str(outside_long)],
+                    capture_output=True,
+                    text=True,
+                )
+                if mk.returncode == 0 and junc_dir.exists():
+                    try:
+                        short_junc_target = _win32_short_path(junc_dir) / "original-m5-record.json"
+                        ok_j, _, _, j_reason = validate_controlled_file_path(
+                            short_root, short_junc_target, label="SHORT_JUNCTION_TEST"
+                        )
+                        self.assertFalse(ok_j)
+                        self.assertIn("REPARSE_POINT", j_reason)
+                    finally:
+                        subprocess.run(["cmd", "/c", "rmdir", str(junc_dir)], capture_output=True)
+
+        # Part 2: Volume-independent & cross-platform RUNNER~1 <-> runneradmin simulation + full boundary matrix
+        with tempfile.TemporaryDirectory() as tmp2:
+            real_user_dir = Path(tmp2).resolve() / "runneradmin" / "AppData" / "Local" / "Temp" / "case01"
+            real_root = real_user_dir / "controlled-root"
+            b2 = self._build_multi_subdir_joint_bundle(real_root, use_cli_merge=True)
+
+            sibling_root2 = real_user_dir / "controlled-root-extra"
+            sibling_root2.mkdir(parents=True, exist_ok=True)
+            sib_file2 = sibling_root2 / "original-m5-record.json"
+            sib_file2.write_bytes(b2["orig_m5_file"].read_bytes())
+
+            outside_dir2 = real_user_dir / "outside"
+            outside_dir2.mkdir(parents=True, exist_ok=True)
+            out_file2 = outside_dir2 / "original-m5-record.json"
+            out_file2.write_bytes(b2["orig_m5_file"].read_bytes())
+
+            real_prefix = str(Path(tmp2).resolve() / "runneradmin")
+            short_prefix = str(Path(tmp2).resolve() / "RUNNER~1")
+
+            orig_expand = cutover_mod._expand_short_path_no_follow
+
+            def _sim_runner_short_expand(path_str: str) -> str:
+                if path_str.startswith(short_prefix):
+                    mapped = real_prefix + path_str[len(short_prefix) :]
+                    return orig_expand(mapped)
+                return orig_expand(path_str)
+
+            alias_orig = Path(short_prefix + str(b2["orig_m5_file"].resolve())[len(real_prefix) :])
+            alias_sib = Path(short_prefix + str(sib_file2.resolve())[len(real_prefix) :])
+            alias_out_trav = Path(
+                short_prefix
+                + str(
+                    real_root.resolve()
+                    / "prod-20261216T143826Z"
+                    / ".."
+                    / ".."
+                    / "outside"
+                    / "original-m5-record.json"
+                )[len(real_prefix) :]
+            )
+            alias_intra_trav = Path(
+                short_prefix
+                + str(
+                    real_root.resolve()
+                    / "prod-20261216T143826Z"
+                    / ".."
+                    / "prod-20261216T143826Z"
+                    / "original-m5-record.json"
+                )[len(real_prefix) :]
+            )
+
+            with mock.patch.object(cutover_mod, "_expand_short_path_no_follow", side_effect=_sim_runner_short_expand):
+                # Simulated RUNNER~1 candidate against resolved runneradmin evidence_root MUST PASS
+                ok_sim, _, rel_sim, rsn_sim = validate_controlled_file_path(
+                    real_root.resolve(), alias_orig, label="M5_ORIGINAL_PATH"
+                )
+                self.assertTrue(ok_sim, rsn_sim)
+                self.assertEqual(rel_sim, "prod-20261216T143826Z/original-m5-record.json")
+
+                ev_sim = validate_cutover_evidence(
+                    snapshot=b2["snapshot"],
+                    evidence_root=real_root.resolve(),
+                    evidence_digests=b2["digests"],
+                    supplement_record=b2["supplement"],
+                    original_m5_path=alias_orig,
+                    listener_observations=b2["listeners_obs"],
+                )
+                self.assertTrue(ev_sim["overall_cutover_certified"], ev_sim["physical_evidence_errors"])
+
+                # Sibling prefix under RUNNER~1 MUST FAIL
+                ok_sib, _, _, rsn_sib = validate_controlled_file_path(
+                    real_root.resolve(), alias_sib, label="M5_ORIGINAL_PATH"
+                )
+                self.assertFalse(ok_sib)
+                self.assertIn("OUTSIDE_EVIDENCE_ROOT", rsn_sib)
+
+                # Outside .. traversal under RUNNER~1 MUST FAIL with OUTSIDE_EVIDENCE_ROOT
+                ok_ot, _, _, rsn_ot = validate_controlled_file_path(
+                    real_root.resolve(), alias_out_trav, label="M5_ORIGINAL_PATH"
+                )
+                self.assertFalse(ok_ot)
+                self.assertIn("OUTSIDE_EVIDENCE_ROOT", rsn_ot)
+
+                # Intra-root raw .. traversal MUST FAIL with TRAVERSAL_FORBIDDEN
+                ok_it, _, _, rsn_it = validate_controlled_file_path(
+                    real_root.resolve(), alias_intra_trav, label="M5_ORIGINAL_PATH"
+                )
+                self.assertFalse(ok_it)
+                self.assertIn("TRAVERSAL_FORBIDDEN", rsn_it)
+
+            # Unmocked boundary checks on validate_controlled_target_path
+            ok_eq, _, _, rsn_eq = validate_controlled_target_path(real_root, real_root, label="TARGET_TEST")
+            self.assertFalse(ok_eq)
+            self.assertIn("EQUALS_EVIDENCE_ROOT", rsn_eq)
+
+            ok_nul, _, _, rsn_nul = validate_controlled_target_path(
+                real_root, Path("joint-example/bad\x00.json"), label="TARGET_TEST"
+            )
+            self.assertFalse(ok_nul)
+            self.assertIn("NUL_BYTE_FORBIDDEN", rsn_nul)
+
+            ok_art, _, _, rsn_art = validate_controlled_target_path(
+                real_root, real_root / ".artifacts" / "ephemeral.json", label="TARGET_TEST", must_exist=False
+            )
+            self.assertFalse(ok_art)
+            self.assertIn("EPHEMERAL_ARTIFACTS_FORBIDDEN", rsn_art)
+
+            ok_miss, _, _, rsn_miss = validate_controlled_target_path(
+                real_root, real_root / "joint-example" / "does-not-exist.json", label="TARGET_TEST", must_exist=True
+            )
+            self.assertFalse(ok_miss)
+            self.assertIn("NOT_FOUND", rsn_miss)
+
+            ok_uncreated, _, rel_uncreated, rsn_uncreated = validate_controlled_target_path(
+                real_root,
+                real_root / "joint-example" / "new-subdir" / "future-output.json",
+                label="TARGET_TEST",
+                must_exist=False,
+            )
+            self.assertTrue(ok_uncreated, rsn_uncreated)
+            self.assertEqual(rel_uncreated, "joint-example/new-subdir/future-output.json")
+
+            # Dangling symlink leaf with must_exist=False MUST FAIL when symlink creation is permitted
+            dangling_link = real_root / "joint-example" / "dangling-out.json"
+            symlink_created = False
+            try:
+                os.symlink(out_file2.parent / "nonexistent-escape.json", dangling_link)
+                symlink_created = True
+            except OSError:
+                symlink_created = False
+            if symlink_created:
+                ok_dng, _, _, rsn_dng = validate_controlled_target_path(
+                    real_root, dangling_link, label="MERGE_OUTPUT", must_exist=False
+                )
+                self.assertFalse(ok_dng)
+                self.assertIn("SYMLINK_FORBIDDEN", rsn_dng)
+
 
 if __name__ == "__main__":
     unittest.main()

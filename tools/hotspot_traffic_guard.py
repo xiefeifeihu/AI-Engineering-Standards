@@ -25,16 +25,19 @@ Candidate Unit Alignment Note (`524288000 -> 500000000`):
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import ipaddress
 import json
 import os
 import re
 import threading
+import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 EVALUATOR_ROLE = "REFERENCE_POLICY_EVALUATOR"
 
@@ -91,6 +94,61 @@ ALLOWED_PUBLIC_KEY_ENCRYPTION_ALGORITHMS = {
     "X25519_AES_256_GCM",
 }
 
+LOGICAL_STORAGE_TIER_LABELS = frozenset(
+    (
+        "hot",
+        "warm",
+        "cold",
+        "archive",
+        "archived",
+        "live",
+        "primary",
+        "primary_live",
+        "secondary",
+        "backup",
+        "snapshot",
+        "offline",
+        "offline_isolated",
+        "online",
+        "nearline",
+        "standard",
+        "infrequent_access",
+        "glacier",
+        "tier1",
+        "tier2",
+        "tier3",
+        "tier_1",
+        "tier_2",
+        "tier_3",
+        "tier-1",
+        "tier-2",
+        "tier-3",
+        "local_dir",
+        "backup_dir",
+        "archive_dir",
+        "snapshot_dir",
+        "subdir",
+        "dir1",
+        "dir2",
+        "folder1",
+        "folder2",
+    )
+)
+ALLOWED_PHYSICAL_MEDIUM_TYPES = frozenset(
+    (
+        "NVME_SSD",
+        "SATA_SSD",
+        "SAS_SSD",
+        "HDD",
+        "CLOUD_BLOCK_VOLUME",
+        "OBJECT_STORAGE",
+        "NAS_ARRAY",
+        "SAN_LUN",
+        "TAPE",
+        "REMOVABLE_COLD_DRIVE",
+    )
+)
+
 
 @dataclass(frozen=True)
 class NetworkProbeSnapshot:
@@ -135,13 +193,92 @@ class TaskBudgetReservation:
     claimed_at_utc: str = ""
     network_cost_mode_at_claim: str = "METERED_HOTSPOT"
     requires_hotspot_recheck: bool = False
+    hotspot_reserved_bytes: Optional[int] = None
+    hotspot_consumed_tx_bytes: Optional[int] = None
+    hotspot_consumed_rx_bytes: Optional[int] = None
+    prior_days_hotspot_tx_bytes: int = 0
+    prior_days_hotspot_rx_bytes: int = 0
+    nic_epoch_base_hotspot_tx_bytes: int = 0
+    nic_epoch_base_hotspot_rx_bytes: int = 0
+    hotspot_in_flight_chunk_bytes: int = 0
+    chunk_base_observed_total_bytes: Optional[int] = None
+    last_stream_mode: str = ""
+    touched_hotspot_since_last_checkpoint: bool = False
+
+    @property
+    def resolved_hotspot_reserved_bytes(self) -> int:
+        if self.hotspot_reserved_bytes is not None:
+            return self.hotspot_reserved_bytes
+        return self.reserved_bytes if self.network_cost_mode_at_claim == "METERED_HOTSPOT" else 0
+
+    @property
+    def resolved_hotspot_consumed_tx_bytes(self) -> int:
+        if self.hotspot_consumed_tx_bytes is not None:
+            return self.hotspot_consumed_tx_bytes
+        return self.consumed_midstream_tx_bytes if self.network_cost_mode_at_claim == "METERED_HOTSPOT" else 0
+
+    @property
+    def resolved_hotspot_consumed_rx_bytes(self) -> int:
+        if self.hotspot_consumed_rx_bytes is not None:
+            return self.hotspot_consumed_rx_bytes
+        return self.consumed_midstream_rx_bytes if self.network_cost_mode_at_claim == "METERED_HOTSPOT" else 0
+
+    @property
+    def resolved_last_stream_mode(self) -> str:
+        return self.last_stream_mode or self.network_cost_mode_at_claim
 
     @property
     def consumed_midstream_total_bytes(self) -> int:
         return self.consumed_midstream_tx_bytes + self.consumed_midstream_rx_bytes
 
     @property
+    def hotspot_consumed_total_bytes(self) -> int:
+        return self.resolved_hotspot_consumed_tx_bytes + self.resolved_hotspot_consumed_rx_bytes
+
+    @property
+    def prior_days_hotspot_total_bytes(self) -> int:
+        return self.prior_days_hotspot_tx_bytes + self.prior_days_hotspot_rx_bytes
+
+    @property
+    def current_day_hotspot_consumed_tx_bytes(self) -> int:
+        return max(0, self.resolved_hotspot_consumed_tx_bytes - self.prior_days_hotspot_tx_bytes)
+
+    @property
+    def current_day_hotspot_consumed_rx_bytes(self) -> int:
+        return max(0, self.resolved_hotspot_consumed_rx_bytes - self.prior_days_hotspot_rx_bytes)
+
+    @property
+    def current_day_hotspot_consumed_bytes(self) -> int:
+        return self.current_day_hotspot_consumed_tx_bytes + self.current_day_hotspot_consumed_rx_bytes
+
+    @property
+    def current_day_hotspot_reserved_bytes(self) -> int:
+        return max(0, self.resolved_hotspot_reserved_bytes - self.prior_days_hotspot_total_bytes)
+
+    @property
+    def current_nic_epoch_hotspot_consumed_tx_bytes(self) -> int:
+        return max(0, self.resolved_hotspot_consumed_tx_bytes - self.nic_epoch_base_hotspot_tx_bytes)
+
+    @property
+    def current_nic_epoch_hotspot_consumed_rx_bytes(self) -> int:
+        return max(0, self.resolved_hotspot_consumed_rx_bytes - self.nic_epoch_base_hotspot_rx_bytes)
+
+    @property
+    def hotspot_effective_footprint_bytes(self) -> int:
+        return max(
+            self.current_day_hotspot_reserved_bytes,
+            self.current_day_hotspot_consumed_bytes + self.hotspot_in_flight_chunk_bytes,
+        )
+
+    @property
     def effective_footprint_bytes(self) -> int:
+        if (
+            self.network_cost_mode_at_claim == "METERED_HOTSPOT"
+            or self.resolved_hotspot_reserved_bytes > 0
+            or self.hotspot_consumed_total_bytes > 0
+            or self.hotspot_in_flight_chunk_bytes > 0
+        ):
+            return self.hotspot_effective_footprint_bytes
         return max(self.reserved_bytes, self.consumed_midstream_total_bytes)
 
     def to_dict(self) -> Dict[str, Any]:
@@ -153,6 +290,17 @@ class TaskBudgetReservation:
             "claimed_at_utc": self.claimed_at_utc,
             "network_cost_mode_at_claim": self.network_cost_mode_at_claim,
             "requires_hotspot_recheck": self.requires_hotspot_recheck,
+            "hotspot_reserved_bytes": self.resolved_hotspot_reserved_bytes,
+            "hotspot_consumed_tx_bytes": self.resolved_hotspot_consumed_tx_bytes,
+            "hotspot_consumed_rx_bytes": self.resolved_hotspot_consumed_rx_bytes,
+            "prior_days_hotspot_tx_bytes": self.prior_days_hotspot_tx_bytes,
+            "prior_days_hotspot_rx_bytes": self.prior_days_hotspot_rx_bytes,
+            "nic_epoch_base_hotspot_tx_bytes": self.nic_epoch_base_hotspot_tx_bytes,
+            "nic_epoch_base_hotspot_rx_bytes": self.nic_epoch_base_hotspot_rx_bytes,
+            "hotspot_in_flight_chunk_bytes": self.hotspot_in_flight_chunk_bytes,
+            "chunk_base_observed_total_bytes": self.chunk_base_observed_total_bytes,
+            "last_stream_mode": self.resolved_last_stream_mode,
+            "touched_hotspot_since_last_checkpoint": self.touched_hotspot_since_last_checkpoint,
         }
 
 
@@ -487,6 +635,92 @@ def _canonical_json_sha256(payload: Mapping[str, Any]) -> str:
     return hashlib.sha256(encoded).hexdigest()
 
 
+_SNAPSHOT_LOCK_REGISTRY_GUARD = threading.Lock()
+_SNAPSHOT_THREAD_RLOCKS: Dict[str, threading.RLock] = {}
+_SNAPSHOT_OS_LOCK_DEPTH = threading.local()
+
+
+@contextmanager
+def _reentrant_snapshot_file_lock(snapshot_path: Path, timeout: float = 15.0) -> Iterator[None]:
+    """Acquire reentrant in-process RLock + cross-process OS file lock for a persisted hotspot snapshot."""
+    target = Path(snapshot_path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    lock_file = target.with_name(target.name + ".lock")
+    key = os.path.normcase(os.path.abspath(str(lock_file)))
+
+    with _SNAPSHOT_LOCK_REGISTRY_GUARD:
+        t_lock = _SNAPSHOT_THREAD_RLOCKS.get(key)
+        if t_lock is None:
+            t_lock = threading.RLock()
+            _SNAPSHOT_THREAD_RLOCKS[key] = t_lock
+
+    depth_map: Dict[str, int] = getattr(_SNAPSHOT_OS_LOCK_DEPTH, "depths", None)  # type: ignore[assignment]
+    if depth_map is None:
+        depth_map = {}
+        _SNAPSHOT_OS_LOCK_DEPTH.depths = depth_map
+
+    with t_lock:
+        cur_depth = depth_map.get(key, 0)
+        if cur_depth > 0:
+            depth_map[key] = cur_depth + 1
+            try:
+                yield
+            finally:
+                depth_map[key] = cur_depth
+            return
+
+        fd: Optional[int] = None
+        deadline = time.monotonic() + timeout
+        while True:
+            try:
+                fd = os.open(str(lock_file), os.O_CREAT | os.O_RDWR, 0o644)
+                if os.name == "nt":
+                    import msvcrt
+
+                    if os.fstat(fd).st_size == 0:
+                        os.write(fd, b" ")
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+
+                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError as exc:
+                if fd is not None:
+                    try:
+                        os.close(fd)
+                    except OSError:
+                        pass
+                    fd = None
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"HOTSPOT_SNAPSHOT_LOCK_TIMEOUT:{lock_file}:{exc}") from exc
+                time.sleep(0.01)
+
+        depth_map[key] = 1
+        try:
+            yield
+        finally:
+            depth_map[key] = 0
+            if fd is not None:
+                try:
+                    if os.name == "nt":
+                        import msvcrt
+
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    else:
+                        import fcntl
+
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                except OSError:
+                    pass
+                try:
+                    os.close(fd)
+                except OSError:
+                    pass
+
+
 class HotspotBudgetTracker:
     """Thread-safe daily (`UTC+8`) hotspot traffic & concurrent reservation state machine."""
 
@@ -509,7 +743,7 @@ class HotspotBudgetTracker:
         if not ok_tx or not ok_rx:
             raise ValueError(err_tx or err_rx or "INVALID_INITIAL_BYTES")
 
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.accounting_subject_id: str = subject
         self.accounting_day_beijing: str = beijing_accounting_day(now)
         self.used_tx_bytes: int = v_tx
@@ -520,6 +754,11 @@ class HotspotBudgetTracker:
         self.last_nic_counter_tx: Optional[int] = None
         self.last_nic_counter_rx: Optional[int] = None
         self.last_nic_boot_epoch: Optional[str] = None
+        self.inflight_nic_attributed_tx_bytes: int = 0
+        self.inflight_nic_attributed_rx_bytes: int = 0
+        self.pending_settled_nic_credit_tx_bytes: int = 0
+        self.pending_settled_nic_credit_rx_bytes: int = 0
+        self.nic_rebaseline_required_on_hotspot: bool = False
         self.anomaly_lock_reason: Optional[str] = None
         self.state_revision: int = 1
         self.trusted_router_bssids: Set[str] = {
@@ -528,11 +767,67 @@ class HotspotBudgetTracker:
 
     @property
     def used_total_bytes(self) -> int:
-        return self.used_tx_bytes + self.used_rx_bytes
+        with self._lock:
+            return self.used_tx_bytes + self.used_rx_bytes
+
+    def _compute_nic_overlap_locked(
+        self,
+        override_run_id: Optional[str] = None,
+        override_res: Optional[TaskBudgetReservation] = None,
+    ) -> Tuple[int, int]:
+        obs_tx = 0
+        obs_rx = 0
+        for run_id, res in self.active_reservations.items():
+            eff = override_res if (override_run_id == run_id and override_res is not None) else res
+            obs_tx += eff.current_nic_epoch_hotspot_consumed_tx_bytes
+            obs_rx += eff.current_nic_epoch_hotspot_consumed_rx_bytes
+        if override_run_id is not None and override_run_id not in self.active_reservations and override_res is not None:
+            obs_tx += override_res.current_nic_epoch_hotspot_consumed_tx_bytes
+            obs_rx += override_res.current_nic_epoch_hotspot_consumed_rx_bytes
+        return (
+            min(self.inflight_nic_attributed_tx_bytes, obs_tx),
+            min(self.inflight_nic_attributed_rx_bytes, obs_rx),
+        )
+
+    def _compute_hotspot_in_flight_locked(self) -> int:
+        raw_total = sum(r.hotspot_effective_footprint_bytes for r in self.active_reservations.values())
+        ov_tx, ov_rx = self._compute_nic_overlap_locked()
+        return max(0, raw_total - (ov_tx + ov_rx))
 
     @property
     def reserved_in_flight_bytes(self) -> int:
-        return sum(r.effective_footprint_bytes for r in self.active_reservations.values())
+        with self._lock:
+            return self._compute_hotspot_in_flight_locked()
+
+    def _reanchor_active_nic_epoch_locked(self) -> None:
+        self.inflight_nic_attributed_tx_bytes = 0
+        self.inflight_nic_attributed_rx_bytes = 0
+        self.pending_settled_nic_credit_tx_bytes = 0
+        self.pending_settled_nic_credit_rx_bytes = 0
+        if self.active_reservations:
+            updated: Dict[str, TaskBudgetReservation] = {}
+            for run_id, res in self.active_reservations.items():
+                updated[run_id] = TaskBudgetReservation(
+                    task_run_id=res.task_run_id,
+                    reserved_bytes=res.reserved_bytes,
+                    consumed_midstream_tx_bytes=res.consumed_midstream_tx_bytes,
+                    consumed_midstream_rx_bytes=res.consumed_midstream_rx_bytes,
+                    claimed_at_utc=res.claimed_at_utc,
+                    network_cost_mode_at_claim=res.network_cost_mode_at_claim,
+                    requires_hotspot_recheck=res.requires_hotspot_recheck,
+                    hotspot_reserved_bytes=res.resolved_hotspot_reserved_bytes,
+                    hotspot_consumed_tx_bytes=res.resolved_hotspot_consumed_tx_bytes,
+                    hotspot_consumed_rx_bytes=res.resolved_hotspot_consumed_rx_bytes,
+                    prior_days_hotspot_tx_bytes=res.prior_days_hotspot_tx_bytes,
+                    prior_days_hotspot_rx_bytes=res.prior_days_hotspot_rx_bytes,
+                    nic_epoch_base_hotspot_tx_bytes=res.resolved_hotspot_consumed_tx_bytes,
+                    nic_epoch_base_hotspot_rx_bytes=res.resolved_hotspot_consumed_rx_bytes,
+                    hotspot_in_flight_chunk_bytes=res.hotspot_in_flight_chunk_bytes,
+                    chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
+                    last_stream_mode=res.resolved_last_stream_mode,
+                    touched_hotspot_since_last_checkpoint=res.touched_hotspot_since_last_checkpoint,
+                )
+            self.active_reservations = updated
 
     def _advance_clock_locked(self, now: datetime) -> Optional[str]:
         try:
@@ -561,33 +856,93 @@ class HotspotBudgetTracker:
         self.last_observed_at_utc = now_utc
         if new_day > self.accounting_day_beijing:
             # Forward Beijing midnight (UTC+8) rollover:
-            # settled daily hotspot counter resets for the new day, while active in-flight
-            # reservations remain accounted for until settled or reclaimed.
+            # Reset daily settled ledger; carry only the unsent remainder of active reservations into Day 2,
+            # and credit any Day-1 observed task bytes not yet polled by NIC so post-midnight NIC polls never double-charge Day 1 bytes.
+            active_epoch_tx = sum(
+                r.current_nic_epoch_hotspot_consumed_tx_bytes for r in self.active_reservations.values()
+            )
+            active_epoch_rx = sum(
+                r.current_nic_epoch_hotspot_consumed_rx_bytes for r in self.active_reservations.values()
+            )
+            unpolled_day1_tx = max(0, active_epoch_tx - self.inflight_nic_attributed_tx_bytes)
+            unpolled_day1_rx = max(0, active_epoch_rx - self.inflight_nic_attributed_rx_bytes)
+            if self.last_nic_counter_tx is not None and not self.nic_rebaseline_required_on_hotspot:
+                self.pending_settled_nic_credit_tx_bytes += unpolled_day1_tx
+                self.pending_settled_nic_credit_rx_bytes += unpolled_day1_rx
+            else:
+                self.pending_settled_nic_credit_tx_bytes = 0
+                self.pending_settled_nic_credit_rx_bytes = 0
+            self.inflight_nic_attributed_tx_bytes = 0
+            self.inflight_nic_attributed_rx_bytes = 0
+
             self.accounting_day_beijing = new_day
             self.used_tx_bytes = 0
             self.used_rx_bytes = 0
-            self.state_revision += 1
-        return self.anomaly_lock_reason
-
-    def _apply_mode_transition_locked(self, new_mode: str) -> None:
-        prev_mode = self.last_network_cost_mode
-        if prev_mode == "UNMETERED" and new_mode == "METERED_HOTSPOT":
-            # Any reservation claimed under UNMETERED without an explicit hotspot reservation cap
-            # must be flagged for fail-closed mid-stream pause/recheck upon switching to hotspot.
-            updated: Dict[str, TaskBudgetReservation] = {}
-            for run_id, res in self.active_reservations.items():
-                if res.network_cost_mode_at_claim == "UNMETERED" and res.reserved_bytes <= 0:
-                    updated[run_id] = TaskBudgetReservation(
+            if self.active_reservations:
+                rolled: Dict[str, TaskBudgetReservation] = {}
+                for run_id, res in self.active_reservations.items():
+                    h_tx = res.resolved_hotspot_consumed_tx_bytes
+                    h_rx = res.resolved_hotspot_consumed_rx_bytes
+                    rolled[run_id] = TaskBudgetReservation(
                         task_run_id=res.task_run_id,
                         reserved_bytes=res.reserved_bytes,
                         consumed_midstream_tx_bytes=res.consumed_midstream_tx_bytes,
                         consumed_midstream_rx_bytes=res.consumed_midstream_rx_bytes,
                         claimed_at_utc=res.claimed_at_utc,
                         network_cost_mode_at_claim=res.network_cost_mode_at_claim,
-                        requires_hotspot_recheck=True,
+                        requires_hotspot_recheck=res.requires_hotspot_recheck,
+                        hotspot_reserved_bytes=res.resolved_hotspot_reserved_bytes,
+                        hotspot_consumed_tx_bytes=h_tx,
+                        hotspot_consumed_rx_bytes=h_rx,
+                        prior_days_hotspot_tx_bytes=h_tx,
+                        prior_days_hotspot_rx_bytes=h_rx,
+                        nic_epoch_base_hotspot_tx_bytes=h_tx,
+                        nic_epoch_base_hotspot_rx_bytes=h_rx,
+                        hotspot_in_flight_chunk_bytes=res.hotspot_in_flight_chunk_bytes,
+                        chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
+                        last_stream_mode=res.resolved_last_stream_mode,
+                        touched_hotspot_since_last_checkpoint=res.touched_hotspot_since_last_checkpoint,
                     )
-                else:
-                    updated[run_id] = res
+                self.active_reservations = rolled
+            self.state_revision += 1
+        return self.anomaly_lock_reason
+
+    def _apply_mode_transition_locked(self, new_mode: str) -> None:
+        prev_mode = self.last_network_cost_mode
+        if new_mode == "UNMETERED" and prev_mode != "UNMETERED":
+            if self.last_nic_counter_tx is not None:
+                self.nic_rebaseline_required_on_hotspot = True
+            self._reanchor_active_nic_epoch_locked()
+            self.state_revision += 1
+        elif prev_mode == "UNMETERED" and new_mode == "METERED_HOTSPOT":
+            if self.last_nic_counter_tx is not None:
+                self.nic_rebaseline_required_on_hotspot = True
+            self._reanchor_active_nic_epoch_locked()
+            updated: Dict[str, TaskBudgetReservation] = {}
+            for run_id, res in self.active_reservations.items():
+                needs_recheck = res.requires_hotspot_recheck or (
+                    res.network_cost_mode_at_claim == "UNMETERED" and res.resolved_hotspot_reserved_bytes <= 0
+                )
+                updated[run_id] = TaskBudgetReservation(
+                    task_run_id=res.task_run_id,
+                    reserved_bytes=res.reserved_bytes,
+                    consumed_midstream_tx_bytes=res.consumed_midstream_tx_bytes,
+                    consumed_midstream_rx_bytes=res.consumed_midstream_rx_bytes,
+                    claimed_at_utc=res.claimed_at_utc,
+                    network_cost_mode_at_claim=res.network_cost_mode_at_claim,
+                    requires_hotspot_recheck=needs_recheck,
+                    hotspot_reserved_bytes=res.resolved_hotspot_reserved_bytes,
+                    hotspot_consumed_tx_bytes=res.resolved_hotspot_consumed_tx_bytes,
+                    hotspot_consumed_rx_bytes=res.resolved_hotspot_consumed_rx_bytes,
+                    prior_days_hotspot_tx_bytes=res.prior_days_hotspot_tx_bytes,
+                    prior_days_hotspot_rx_bytes=res.prior_days_hotspot_rx_bytes,
+                    nic_epoch_base_hotspot_tx_bytes=res.nic_epoch_base_hotspot_tx_bytes,
+                    nic_epoch_base_hotspot_rx_bytes=res.nic_epoch_base_hotspot_rx_bytes,
+                    hotspot_in_flight_chunk_bytes=res.hotspot_in_flight_chunk_bytes,
+                    chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
+                    last_stream_mode=res.resolved_last_stream_mode,
+                    touched_hotspot_since_last_checkpoint=True,
+                )
             self.active_reservations = updated
             self.state_revision += 1
         self.last_network_cost_mode = new_mode
@@ -598,6 +953,8 @@ class HotspotBudgetTracker:
         lock_reason: str,
     ) -> HotspotGuardDecision:
         _, base_reason, veto = _classify_network_probe(probe, self.trusted_router_bssids)
+        in_flight = self._compute_hotspot_in_flight_locked()
+        used = self.used_tx_bytes + self.used_rx_bytes
         return HotspotGuardDecision(
             network_cost_mode="METERED_HOTSPOT",
             reason=f"{base_reason}|{lock_reason}",
@@ -605,13 +962,40 @@ class HotspotBudgetTracker:
             background_sync_budget_bytes=0,
             circuit_state="HOTSPOT_DAILY_CAP_CIRCUIT_OPEN",
             can_claim_tasks=False,
-            used_bytes=self.used_total_bytes,
-            reserved_in_flight_bytes=self.reserved_in_flight_bytes,
-            effective_committed_bytes=self.used_total_bytes + self.reserved_in_flight_bytes,
+            used_bytes=used,
+            reserved_in_flight_bytes=in_flight,
+            effective_committed_bytes=used + in_flight,
             remaining_budget_bytes=0,
             accounting_subject_id=self.accounting_subject_id,
             anomaly_detected=True,
         )
+
+    def _evaluate_current_state_locked(
+        self,
+        probe: Optional[NetworkProbeSnapshot],
+        *,
+        estimated_task_bytes: int = 0,
+        attachment_sync_bytes: int = 0,
+        is_background_high_traffic_job: bool = False,
+        telemetry_available: bool = True,
+    ) -> HotspotGuardDecision:
+        if self.anomaly_lock_reason is not None:
+            return self._build_locked_anomaly_decision(probe, self.anomaly_lock_reason)
+        hotspot_reservations = self._compute_hotspot_in_flight_locked()
+        decision = evaluate_hotspot_guard(
+            probe,
+            tx_bytes=self.used_tx_bytes,
+            rx_bytes=self.used_rx_bytes,
+            reserved_in_flight_bytes=hotspot_reservations,
+            estimated_task_bytes=estimated_task_bytes,
+            attachment_sync_bytes=attachment_sync_bytes,
+            is_background_high_traffic_job=is_background_high_traffic_job,
+            accounting_subject_id=self.accounting_subject_id,
+            telemetry_available=telemetry_available,
+            trusted_router_bssids=self.trusted_router_bssids,
+        )
+        self._apply_mode_transition_locked(decision.network_cost_mode)
+        return decision
 
     def evaluate(
         self,
@@ -627,28 +1011,13 @@ class HotspotBudgetTracker:
             lock_err = self._advance_clock_locked(now)
             if lock_err is not None:
                 return self._build_locked_anomaly_decision(probe, lock_err)
-
-            hotspot_reservations = sum(
-                r.effective_footprint_bytes
-                for r in self.active_reservations.values()
-                if r.network_cost_mode_at_claim == "METERED_HOTSPOT"
-                or self.last_network_cost_mode == "METERED_HOTSPOT"
-                or _classify_network_probe(probe, self.trusted_router_bssids)[0] == "METERED_HOTSPOT"
-            )
-            decision = evaluate_hotspot_guard(
+            return self._evaluate_current_state_locked(
                 probe,
-                tx_bytes=self.used_tx_bytes,
-                rx_bytes=self.used_rx_bytes,
-                reserved_in_flight_bytes=hotspot_reservations,
                 estimated_task_bytes=estimated_task_bytes,
                 attachment_sync_bytes=attachment_sync_bytes,
                 is_background_high_traffic_job=is_background_high_traffic_job,
-                accounting_subject_id=self.accounting_subject_id,
                 telemetry_available=telemetry_available,
-                trusted_router_bssids=self.trusted_router_bssids,
             )
-            self._apply_mode_transition_locked(decision.network_cost_mode)
-            return decision
 
     def record_nic_counter_sample(
         self,
@@ -659,7 +1028,7 @@ class HotspotBudgetTracker:
         *,
         nic_boot_epoch: str = "epoch-0",
     ) -> HotspotGuardDecision:
-        """Ingest cumulative OS NIC byte counters with fail-closed counter rollback detection."""
+        """Ingest cumulative OS NIC byte counters with fail-closed rollback detection and zero settlement double-billing."""
         with self._lock:
             lock_err = self._advance_clock_locked(now)
             if lock_err is not None:
@@ -676,9 +1045,15 @@ class HotspotBudgetTracker:
             self._apply_mode_transition_locked(mode)
 
             if self.last_nic_counter_tx is None or self.last_nic_counter_rx is None:
+                if not (nic_boot_epoch or "").strip():
+                    self.anomaly_lock_reason = "FAIL_CLOSED_EMPTY_NIC_BOOT_EPOCH"
+                    self.state_revision += 1
+                    return self._build_locked_anomaly_decision(probe, self.anomaly_lock_reason)
                 self.last_nic_counter_tx = v_tx
                 self.last_nic_counter_rx = v_rx
                 self.last_nic_boot_epoch = nic_boot_epoch
+                self.nic_rebaseline_required_on_hotspot = mode != "METERED_HOTSPOT"
+                self._reanchor_active_nic_epoch_locked()
                 self.state_revision += 1
             elif nic_boot_epoch != self.last_nic_boot_epoch:
                 if not (nic_boot_epoch or "").strip():
@@ -690,6 +1065,8 @@ class HotspotBudgetTracker:
                 self.last_nic_counter_tx = v_tx
                 self.last_nic_counter_rx = v_rx
                 self.last_nic_boot_epoch = nic_boot_epoch
+                self.nic_rebaseline_required_on_hotspot = mode != "METERED_HOTSPOT"
+                self._reanchor_active_nic_epoch_locked()
                 self.state_revision += 1
             else:
                 if v_tx < self.last_nic_counter_tx or v_rx < self.last_nic_counter_rx:
@@ -699,16 +1076,35 @@ class HotspotBudgetTracker:
                     )
                     self.state_revision += 1
                     return self._build_locked_anomaly_decision(probe, self.anomaly_lock_reason)
+
                 delta_tx = v_tx - self.last_nic_counter_tx
                 delta_rx = v_rx - self.last_nic_counter_rx
                 self.last_nic_counter_tx = v_tx
                 self.last_nic_counter_rx = v_rx
+
                 if mode == "METERED_HOTSPOT":
-                    self.used_tx_bytes += delta_tx
-                    self.used_rx_bytes += delta_rx
+                    if self.nic_rebaseline_required_on_hotspot:
+                        # First hotspot NIC sample after an UNMETERED interval: re-anchor baseline so UNMETERED traffic is never billed to hotspot.
+                        self.nic_rebaseline_required_on_hotspot = False
+                        self._reanchor_active_nic_epoch_locked()
+                    else:
+                        absorb_tx = min(delta_tx, self.pending_settled_nic_credit_tx_bytes)
+                        absorb_rx = min(delta_rx, self.pending_settled_nic_credit_rx_bytes)
+                        self.pending_settled_nic_credit_tx_bytes -= absorb_tx
+                        self.pending_settled_nic_credit_rx_bytes -= absorb_rx
+                        net_tx = delta_tx - absorb_tx
+                        net_rx = delta_rx - absorb_rx
+                        self.used_tx_bytes += net_tx
+                        self.used_rx_bytes += net_rx
+                        if self.active_reservations:
+                            self.inflight_nic_attributed_tx_bytes += net_tx
+                            self.inflight_nic_attributed_rx_bytes += net_rx
+                else:
+                    self.nic_rebaseline_required_on_hotspot = True
+                    self._reanchor_active_nic_epoch_locked()
                 self.state_revision += 1
 
-        return self.evaluate(now, probe)
+            return self._evaluate_current_state_locked(probe)
 
     def try_claim_task(
         self,
@@ -746,7 +1142,7 @@ class HotspotBudgetTracker:
                 return TaskClaimDecision(False, decision.reason, run_id, 0, decision, self.state_revision)
 
             est_total = v_tx + v_rx
-            current_reserved = self.reserved_in_flight_bytes
+            current_reserved = self._compute_hotspot_in_flight_locked()
             decision = evaluate_hotspot_guard(
                 probe,
                 tx_bytes=self.used_tx_bytes,
@@ -794,30 +1190,33 @@ class HotspotBudgetTracker:
                     state_revision=self.state_revision,
                 )
 
-            reserved_for_mode = est_total if decision.network_cost_mode == "METERED_HOTSPOT" else est_total
+            hotspot_res_bytes = est_total if decision.network_cost_mode == "METERED_HOTSPOT" else 0
             self.active_reservations[run_id] = TaskBudgetReservation(
                 task_run_id=run_id,
-                reserved_bytes=reserved_for_mode,
+                reserved_bytes=est_total,
                 claimed_at_utc=_format_utc_iso(now),
                 network_cost_mode_at_claim=decision.network_cost_mode,
                 requires_hotspot_recheck=False,
+                hotspot_reserved_bytes=hotspot_res_bytes,
+                hotspot_consumed_tx_bytes=0,
+                hotspot_consumed_rx_bytes=0,
+                prior_days_hotspot_tx_bytes=0,
+                prior_days_hotspot_rx_bytes=0,
+                nic_epoch_base_hotspot_tx_bytes=0,
+                nic_epoch_base_hotspot_rx_bytes=0,
+                hotspot_in_flight_chunk_bytes=0,
+                chunk_base_observed_total_bytes=None,
+                last_stream_mode=decision.network_cost_mode,
+                touched_hotspot_since_last_checkpoint=(decision.network_cost_mode == "METERED_HOTSPOT"),
             )
             self.state_revision += 1
 
-            post_reserved = self.reserved_in_flight_bytes
-            post_decision = evaluate_hotspot_guard(
-                probe,
-                tx_bytes=self.used_tx_bytes,
-                rx_bytes=self.used_rx_bytes,
-                reserved_in_flight_bytes=post_reserved,
-                accounting_subject_id=self.accounting_subject_id,
-                trusted_router_bssids=self.trusted_router_bssids,
-            )
+            post_decision = self._evaluate_current_state_locked(probe)
             return TaskClaimDecision(
                 accepted=True,
                 reason="CLAIM_RESERVED",
                 task_run_id=run_id,
-                reserved_bytes=reserved_for_mode,
+                reserved_bytes=est_total,
                 guard_decision=post_decision,
                 state_revision=self.state_revision,
             )
@@ -833,7 +1232,7 @@ class HotspotBudgetTracker:
         *,
         is_background_high_traffic_job: bool = False,
     ) -> MidstreamRecheckDecision:
-        """Periodic mid-stream checkpoint for long-lived connections and chunked transfers."""
+        """Atomically verify remaining budget and occupy next_chunk_bytes in a single critical section (D2-F03)."""
         run_id = (task_run_id or "").strip()
         with self._lock:
             lock_err = self._advance_clock_locked(now)
@@ -856,17 +1255,11 @@ class HotspotBudgetTracker:
             mode, _, _ = _classify_network_probe(probe, self.trusted_router_bssids)
             self._apply_mode_transition_locked(mode)
 
+            obs_total = observed_stream_tx_bytes + observed_stream_rx_bytes
             res = self.active_reservations.get(run_id)
             if res is None:
+                dec = self._evaluate_current_state_locked(probe)
                 if mode == "METERED_HOTSPOT":
-                    dec = evaluate_hotspot_guard(
-                        probe,
-                        tx_bytes=self.used_tx_bytes,
-                        rx_bytes=self.used_rx_bytes,
-                        reserved_in_flight_bytes=self.reserved_in_flight_bytes,
-                        accounting_subject_id=self.accounting_subject_id,
-                        trusted_router_bssids=self.trusted_router_bssids,
-                    )
                     action = (
                         "ABORT_BACKGROUND_SYNC_ON_HOTSPOT"
                         if is_background_high_traffic_job
@@ -877,22 +1270,15 @@ class HotspotBudgetTracker:
                         action=action,
                         reason="FAIL_CLOSED_UNRESERVED_INFLIGHT_STREAM_ON_HOTSPOT",
                         guard_decision=dec,
-                        stream_consumed_bytes=observed_stream_tx_bytes + observed_stream_rx_bytes,
+                        stream_consumed_bytes=obs_total,
                         projected_committed_bytes=dec.effective_committed_bytes + next_chunk_bytes,
                     )
-                dec = evaluate_hotspot_guard(
-                    probe,
-                    tx_bytes=self.used_tx_bytes,
-                    rx_bytes=self.used_rx_bytes,
-                    accounting_subject_id=self.accounting_subject_id,
-                    trusted_router_bssids=self.trusted_router_bssids,
-                )
                 return MidstreamRecheckDecision(
                     True,
                     "CONTINUE",
                     "UNMETERED_STREAM_OK",
                     dec,
-                    observed_stream_tx_bytes + observed_stream_rx_bytes,
+                    obs_total,
                     0,
                 )
 
@@ -908,11 +1294,62 @@ class HotspotBudgetTracker:
                     "FAIL_CLOSED_ABORT",
                     dec.reason,
                     dec,
-                    observed_stream_tx_bytes + observed_stream_rx_bytes,
+                    obs_total,
                     dec.effective_committed_bytes,
                 )
 
-            updated_res = TaskBudgetReservation(
+            # Block duplicate chunk authorization on the same run_id when zero progress was made on an active chunk
+            if (
+                mode == "METERED_HOTSPOT"
+                and next_chunk_bytes > 0
+                and res.hotspot_in_flight_chunk_bytes > 0
+                and res.chunk_base_observed_total_bytes is not None
+                and obs_total == res.chunk_base_observed_total_bytes
+            ):
+                dec = self._evaluate_current_state_locked(probe)
+                dup_projected = dec.effective_committed_bytes + next_chunk_bytes
+                return MidstreamRecheckDecision(
+                    allow_continue=False,
+                    action="PAUSE_AND_CHECKPOINT_OUTBOX",
+                    reason=(
+                        f"{dec.reason}|REJECT_DUPLICATE_INFLIGHT_CHUNK_AUTHORIZATION:"
+                        f"{run_id}:obs={obs_total}:active_chunk={res.hotspot_in_flight_chunk_bytes}"
+                    ),
+                    guard_decision=dec,
+                    stream_consumed_bytes=obs_total,
+                    projected_committed_bytes=dup_projected,
+                )
+
+            step_tx = observed_stream_tx_bytes - res.consumed_midstream_tx_bytes
+            step_rx = observed_stream_rx_bytes - res.consumed_midstream_rx_bytes
+            pure_unmetered_step = (
+                mode == "UNMETERED"
+                and res.resolved_last_stream_mode == "UNMETERED"
+                and not res.touched_hotspot_since_last_checkpoint
+            )
+            new_h_tx = res.resolved_hotspot_consumed_tx_bytes + (0 if pure_unmetered_step else step_tx)
+            new_h_rx = res.resolved_hotspot_consumed_rx_bytes + (0 if pure_unmetered_step else step_rx)
+
+            # Preserve active chunk reservation ONLY on a pure status poll (next_chunk_bytes == 0) at unchanged obs_total
+            keep_existing_chunk = (
+                mode == "METERED_HOTSPOT"
+                and next_chunk_bytes == 0
+                and res.hotspot_in_flight_chunk_bytes > 0
+                and res.chunk_base_observed_total_bytes is not None
+                and obs_total == res.chunk_base_observed_total_bytes
+            )
+            candidate_chunk = (
+                next_chunk_bytes
+                if (mode == "METERED_HOTSPOT" and next_chunk_bytes > 0)
+                else (res.hotspot_in_flight_chunk_bytes if keep_existing_chunk else 0)
+            )
+            candidate_chunk_base = (
+                obs_total
+                if (mode == "METERED_HOTSPOT" and next_chunk_bytes > 0)
+                else (res.chunk_base_observed_total_bytes if keep_existing_chunk else None)
+            )
+
+            observed_res = TaskBudgetReservation(
                 task_run_id=res.task_run_id,
                 reserved_bytes=res.reserved_bytes,
                 consumed_midstream_tx_bytes=observed_stream_tx_bytes,
@@ -920,78 +1357,152 @@ class HotspotBudgetTracker:
                 claimed_at_utc=res.claimed_at_utc,
                 network_cost_mode_at_claim=res.network_cost_mode_at_claim,
                 requires_hotspot_recheck=res.requires_hotspot_recheck,
+                hotspot_reserved_bytes=res.resolved_hotspot_reserved_bytes,
+                hotspot_consumed_tx_bytes=new_h_tx,
+                hotspot_consumed_rx_bytes=new_h_rx,
+                prior_days_hotspot_tx_bytes=res.prior_days_hotspot_tx_bytes,
+                prior_days_hotspot_rx_bytes=res.prior_days_hotspot_rx_bytes,
+                nic_epoch_base_hotspot_tx_bytes=res.nic_epoch_base_hotspot_tx_bytes,
+                nic_epoch_base_hotspot_rx_bytes=res.nic_epoch_base_hotspot_rx_bytes,
+                hotspot_in_flight_chunk_bytes=0,
+                chunk_base_observed_total_bytes=None,
+                last_stream_mode=mode,
+                touched_hotspot_since_last_checkpoint=(mode == "METERED_HOTSPOT"),
             )
-            self.active_reservations[run_id] = updated_res
-            self.state_revision += 1
 
-            stream_total = updated_res.consumed_midstream_total_bytes
-            other_reserved = sum(
-                r.effective_footprint_bytes
-                for k, r in self.active_reservations.items()
-                if k != run_id
+            ov_tx, ov_rx = self._compute_nic_overlap_locked(run_id, observed_res)
+            other_raw = sum(
+                r.hotspot_effective_footprint_bytes for k, r in self.active_reservations.items() if k != run_id
             )
-            projected = self.used_total_bytes + other_reserved + stream_total + next_chunk_bytes
-
-            dec = evaluate_hotspot_guard(
-                probe,
-                tx_bytes=self.used_tx_bytes,
-                rx_bytes=self.used_rx_bytes,
-                reserved_in_flight_bytes=self.reserved_in_flight_bytes,
-                accounting_subject_id=self.accounting_subject_id,
-                trusted_router_bssids=self.trusted_router_bssids,
+            stream_needed_today = observed_res.current_day_hotspot_consumed_bytes + (
+                candidate_chunk if mode == "METERED_HOTSPOT" else 0
             )
+            used_now = self.used_tx_bytes + self.used_rx_bytes
+            projected = used_now + max(0, other_raw + stream_needed_today - (ov_tx + ov_rx))
 
             if mode == "METERED_HOTSPOT":
+                reject_action: Optional[str] = None
+                reject_reason_kind: Optional[str] = None
                 if is_background_high_traffic_job:
-                    return MidstreamRecheckDecision(
-                        False,
-                        "ABORT_BACKGROUND_SYNC_ON_HOTSPOT",
-                        "HOTSPOT_MODE_BACKGROUND_SYNC_ZERO_BUDGET",
-                        dec,
-                        stream_total,
-                        projected,
-                    )
-                if updated_res.requires_hotspot_recheck:
-                    return MidstreamRecheckDecision(
-                        False,
-                        "PAUSE_AND_CHECKPOINT_OUTBOX",
-                        "MODE_SWITCH_UNBOUNDED_TASK_REQUIRES_HOTSPOT_PAUSE",
-                        dec,
-                        stream_total,
-                        projected,
-                    )
-                if projected > HOTSPOT_DAILY_CAP_BYTES or (
+                    reject_action = "ABORT_BACKGROUND_SYNC_ON_HOTSPOT"
+                    reject_reason_kind = "HOTSPOT_MODE_BACKGROUND_SYNC_ZERO_BUDGET"
+                elif observed_res.requires_hotspot_recheck:
+                    reject_action = "PAUSE_AND_CHECKPOINT_OUTBOX"
+                    reject_reason_kind = "MODE_SWITCH_UNBOUNDED_TASK_REQUIRES_HOTSPOT_PAUSE"
+                elif projected > HOTSPOT_DAILY_CAP_BYTES or (
                     next_chunk_bytes == 0 and projected >= HOTSPOT_DAILY_CAP_BYTES
                 ):
-                    paused_dec = HotspotGuardDecision(
-                        network_cost_mode="METERED_HOTSPOT",
-                        reason=f"{dec.reason}|MIDSTREAM_CAP_PAUSE:{projected}>={HOTSPOT_DAILY_CAP_BYTES}",
-                        veto_triggered=dec.veto_triggered,
-                        background_sync_budget_bytes=0,
-                        circuit_state="HOTSPOT_DAILY_CAP_CIRCUIT_OPEN",
-                        can_claim_tasks=False,
-                        used_bytes=dec.used_bytes,
-                        reserved_in_flight_bytes=dec.reserved_in_flight_bytes,
-                        effective_committed_bytes=dec.effective_committed_bytes,
-                        remaining_budget_bytes=0,
-                        accounting_subject_id=self.accounting_subject_id,
+                    reject_action = "PAUSE_AND_CHECKPOINT_OUTBOX"
+                    reject_reason_kind = "MIDSTREAM_CAP_PAUSE"
+
+                if reject_action is not None:
+                    # Shrink reservation down to actual hotspot consumed bytes so zero unsent reservation leaks!
+                    paused_res = TaskBudgetReservation(
+                        task_run_id=observed_res.task_run_id,
+                        reserved_bytes=observed_res.reserved_bytes,
+                        consumed_midstream_tx_bytes=observed_res.consumed_midstream_tx_bytes,
+                        consumed_midstream_rx_bytes=observed_res.consumed_midstream_rx_bytes,
+                        claimed_at_utc=observed_res.claimed_at_utc,
+                        network_cost_mode_at_claim=observed_res.network_cost_mode_at_claim,
+                        requires_hotspot_recheck=observed_res.requires_hotspot_recheck,
+                        hotspot_reserved_bytes=observed_res.hotspot_consumed_total_bytes,
+                        hotspot_consumed_tx_bytes=observed_res.resolved_hotspot_consumed_tx_bytes,
+                        hotspot_consumed_rx_bytes=observed_res.resolved_hotspot_consumed_rx_bytes,
+                        prior_days_hotspot_tx_bytes=observed_res.prior_days_hotspot_tx_bytes,
+                        prior_days_hotspot_rx_bytes=observed_res.prior_days_hotspot_rx_bytes,
+                        nic_epoch_base_hotspot_tx_bytes=observed_res.nic_epoch_base_hotspot_tx_bytes,
+                        nic_epoch_base_hotspot_rx_bytes=observed_res.nic_epoch_base_hotspot_rx_bytes,
+                        hotspot_in_flight_chunk_bytes=0,
+                        chunk_base_observed_total_bytes=None,
+                        last_stream_mode=mode,
+                        touched_hotspot_since_last_checkpoint=True,
                     )
+                    self.active_reservations[run_id] = paused_res
+                    self.state_revision += 1
+                    dec = self._evaluate_current_state_locked(probe)
+                    if reject_reason_kind == "MIDSTREAM_CAP_PAUSE":
+                        paused_dec = HotspotGuardDecision(
+                            network_cost_mode="METERED_HOTSPOT",
+                            reason=f"{dec.reason}|MIDSTREAM_CAP_PAUSE:{projected}>={HOTSPOT_DAILY_CAP_BYTES}",
+                            veto_triggered=dec.veto_triggered,
+                            background_sync_budget_bytes=0,
+                            circuit_state="HOTSPOT_DAILY_CAP_CIRCUIT_OPEN",
+                            can_claim_tasks=False,
+                            used_bytes=dec.used_bytes,
+                            reserved_in_flight_bytes=dec.reserved_in_flight_bytes,
+                            effective_committed_bytes=dec.effective_committed_bytes,
+                            remaining_budget_bytes=0,
+                            accounting_subject_id=self.accounting_subject_id,
+                        )
+                        return MidstreamRecheckDecision(
+                            False,
+                            reject_action,
+                            paused_dec.reason,
+                            paused_dec,
+                            obs_total,
+                            projected,
+                        )
                     return MidstreamRecheckDecision(
                         False,
-                        "PAUSE_AND_CHECKPOINT_OUTBOX",
-                        paused_dec.reason,
-                        paused_dec,
-                        stream_total,
+                        reject_action,
+                        reject_reason_kind or dec.reason,
+                        dec,
+                        obs_total,
                         projected,
                     )
 
+                # Approved on METERED_HOTSPOT: occupy candidate_chunk atomically inside the same critical section!
+                max_today_envelope = max(
+                    stream_needed_today,
+                    HOTSPOT_DAILY_CAP_BYTES - used_now + (ov_tx + ov_rx) - other_raw,
+                )
+                clamped_hotspot_res = min(
+                    observed_res.resolved_hotspot_reserved_bytes,
+                    observed_res.prior_days_hotspot_total_bytes + max_today_envelope,
+                )
+                approved_res = TaskBudgetReservation(
+                    task_run_id=observed_res.task_run_id,
+                    reserved_bytes=observed_res.reserved_bytes,
+                    consumed_midstream_tx_bytes=observed_res.consumed_midstream_tx_bytes,
+                    consumed_midstream_rx_bytes=observed_res.consumed_midstream_rx_bytes,
+                    claimed_at_utc=observed_res.claimed_at_utc,
+                    network_cost_mode_at_claim=observed_res.network_cost_mode_at_claim,
+                    requires_hotspot_recheck=observed_res.requires_hotspot_recheck,
+                    hotspot_reserved_bytes=clamped_hotspot_res,
+                    hotspot_consumed_tx_bytes=observed_res.resolved_hotspot_consumed_tx_bytes,
+                    hotspot_consumed_rx_bytes=observed_res.resolved_hotspot_consumed_rx_bytes,
+                    prior_days_hotspot_tx_bytes=observed_res.prior_days_hotspot_tx_bytes,
+                    prior_days_hotspot_rx_bytes=observed_res.prior_days_hotspot_rx_bytes,
+                    nic_epoch_base_hotspot_tx_bytes=observed_res.nic_epoch_base_hotspot_tx_bytes,
+                    nic_epoch_base_hotspot_rx_bytes=observed_res.nic_epoch_base_hotspot_rx_bytes,
+                    hotspot_in_flight_chunk_bytes=candidate_chunk,
+                    chunk_base_observed_total_bytes=candidate_chunk_base,
+                    last_stream_mode=mode,
+                    touched_hotspot_since_last_checkpoint=True,
+                )
+                self.active_reservations[run_id] = approved_res
+                self.state_revision += 1
+                post_dec = self._evaluate_current_state_locked(probe)
+                return MidstreamRecheckDecision(
+                    True,
+                    "CONTINUE",
+                    "MIDSTREAM_WITHIN_BUDGET",
+                    post_dec,
+                    obs_total,
+                    post_dec.effective_committed_bytes,
+                )
+
+            # UNMETERED stream checkpoint
+            self.active_reservations[run_id] = observed_res
+            self.state_revision += 1
+            post_dec = self._evaluate_current_state_locked(probe)
             return MidstreamRecheckDecision(
                 True,
                 "CONTINUE",
-                "MIDSTREAM_WITHIN_BUDGET",
-                dec,
-                stream_total,
-                projected,
+                "UNMETERED_STREAM_OK",
+                post_dec,
+                obs_total,
+                0,
             )
 
     def settle_task(
@@ -1002,7 +1513,7 @@ class HotspotBudgetTracker:
         now: datetime,
         probe: Optional[NetworkProbeSnapshot],
     ) -> HotspotGuardDecision:
-        """Settle a completed/paused task reservation into confirmed daily used_tx/rx_bytes."""
+        """Settle a completed/paused task reservation into confirmed daily used_tx/rx_bytes without NIC double-billing."""
         run_id = (task_run_id or "").strip()
         with self._lock:
             lock_err = self._advance_clock_locked(now)
@@ -1028,13 +1539,84 @@ class HotspotBudgetTracker:
                 return self._build_locked_anomaly_decision(probe, self.anomaly_lock_reason)
 
             mode, _, _ = _classify_network_probe(probe, self.trusted_router_bssids)
-            del self.active_reservations[run_id]
-            if mode == "METERED_HOTSPOT" or res.network_cost_mode_at_claim == "METERED_HOTSPOT":
-                self.used_tx_bytes += v_tx
-                self.used_rx_bytes += v_rx
-            self.state_revision += 1
+            self._apply_mode_transition_locked(mode)
+            res = self.active_reservations[run_id]
 
-        return self.evaluate(now, probe)
+            tail_tx = v_tx - res.consumed_midstream_tx_bytes
+            tail_rx = v_rx - res.consumed_midstream_rx_bytes
+            pure_unmetered_tail = (
+                mode == "UNMETERED"
+                and res.resolved_last_stream_mode == "UNMETERED"
+                and not res.touched_hotspot_since_last_checkpoint
+            )
+            final_h_tx = res.resolved_hotspot_consumed_tx_bytes + (0 if pure_unmetered_tail else tail_tx)
+            final_h_rx = res.resolved_hotspot_consumed_rx_bytes + (0 if pure_unmetered_tail else tail_rx)
+
+            day_h_tx = max(0, final_h_tx - res.prior_days_hotspot_tx_bytes)
+            day_h_rx = max(0, final_h_rx - res.prior_days_hotspot_rx_bytes)
+            epoch_h_tx = max(0, final_h_tx - res.nic_epoch_base_hotspot_tx_bytes)
+            epoch_h_rx = max(0, final_h_rx - res.nic_epoch_base_hotspot_rx_bytes)
+
+            nic_active = self.last_nic_counter_tx is not None and not self.nic_rebaseline_required_on_hotspot
+            if nic_active:
+                other_obs_tx = sum(
+                    r.current_nic_epoch_hotspot_consumed_tx_bytes
+                    for k, r in self.active_reservations.items()
+                    if k != run_id
+                )
+                other_obs_rx = sum(
+                    r.current_nic_epoch_hotspot_consumed_rx_bytes
+                    for k, r in self.active_reservations.items()
+                    if k != run_id
+                )
+                avail_nic_tx = max(0, self.inflight_nic_attributed_tx_bytes - other_obs_tx)
+                avail_nic_rx = max(0, self.inflight_nic_attributed_rx_bytes - other_obs_rx)
+                nic_absorbed_tx = min(day_h_tx, epoch_h_tx, avail_nic_tx)
+                nic_absorbed_rx = min(day_h_rx, epoch_h_rx, avail_nic_rx)
+                self.inflight_nic_attributed_tx_bytes -= nic_absorbed_tx
+                self.inflight_nic_attributed_rx_bytes -= nic_absorbed_rx
+                unpolled_tx = max(0, min(day_h_tx, epoch_h_tx) - nic_absorbed_tx)
+                unpolled_rx = max(0, min(day_h_rx, epoch_h_rx) - nic_absorbed_rx)
+                self.pending_settled_nic_credit_tx_bytes += unpolled_tx
+                self.pending_settled_nic_credit_rx_bytes += unpolled_rx
+            else:
+                nic_absorbed_tx = 0
+                nic_absorbed_rx = 0
+
+            del self.active_reservations[run_id]
+            if not self.active_reservations:
+                self.inflight_nic_attributed_tx_bytes = 0
+                self.inflight_nic_attributed_rx_bytes = 0
+
+            self.used_tx_bytes += day_h_tx - nic_absorbed_tx
+            self.used_rx_bytes += day_h_rx - nic_absorbed_rx
+            self.state_revision += 1
+            return self._evaluate_current_state_locked(probe)
+
+    def abort_or_release_task(
+        self,
+        task_run_id: str,
+        now: datetime,
+        probe: Optional[NetworkProbeSnapshot],
+        *,
+        actual_tx_bytes: Optional[int] = None,
+        actual_rx_bytes: Optional[int] = None,
+    ) -> HotspotGuardDecision:
+        """Release an aborted/paused task reservation, settling only confirmed transmitted bytes without unsent leaks."""
+        run_id = (task_run_id or "").strip()
+        with self._lock:
+            res = self.active_reservations.get(run_id)
+            tx_to_settle = (
+                res.consumed_midstream_tx_bytes
+                if (actual_tx_bytes is None and res is not None)
+                else (0 if actual_tx_bytes is None else actual_tx_bytes)
+            )
+            rx_to_settle = (
+                res.consumed_midstream_rx_bytes
+                if (actual_rx_bytes is None and res is not None)
+                else (0 if actual_rx_bytes is None else actual_rx_bytes)
+            )
+            return self.settle_task(run_id, tx_to_settle, rx_to_settle, now, probe)
 
     def to_snapshot_dict(self) -> Dict[str, Any]:
         with self._lock:
@@ -1052,6 +1634,11 @@ class HotspotBudgetTracker:
                 "last_nic_counter_tx": self.last_nic_counter_tx,
                 "last_nic_counter_rx": self.last_nic_counter_rx,
                 "last_nic_boot_epoch": self.last_nic_boot_epoch,
+                "inflight_nic_attributed_tx_bytes": self.inflight_nic_attributed_tx_bytes,
+                "inflight_nic_attributed_rx_bytes": self.inflight_nic_attributed_rx_bytes,
+                "pending_settled_nic_credit_tx_bytes": self.pending_settled_nic_credit_tx_bytes,
+                "pending_settled_nic_credit_rx_bytes": self.pending_settled_nic_credit_rx_bytes,
+                "nic_rebaseline_required_on_hotspot": self.nic_rebaseline_required_on_hotspot,
                 "anomaly_lock_reason": self.anomaly_lock_reason,
                 "state_revision": self.state_revision,
             }
@@ -1063,14 +1650,45 @@ class HotspotBudgetTracker:
     def save_snapshot(self, path: Path) -> Path:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
-        payload = self.to_snapshot_dict()
-        tmp_path = target.with_suffix(target.suffix + ".tmp")
-        tmp_path.write_text(
-            json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
-        os.replace(tmp_path, target)
+        with _reentrant_snapshot_file_lock(target):
+            with self._lock:
+                payload = self.to_snapshot_dict()
+                tmp_path = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex}.tmp")
+                try:
+                    tmp_path.write_text(
+                        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    os.replace(tmp_path, target)
+                finally:
+                    if tmp_path.exists():
+                        try:
+                            tmp_path.unlink()
+                        except OSError:
+                            pass
         return target
+
+    @classmethod
+    @contextmanager
+    def locked_snapshot_transaction(
+        cls,
+        path: Path,
+        *,
+        expected_subject_id: Optional[str] = None,
+        fallback_now: Optional[datetime] = None,
+        trusted_router_bssids: Optional[Iterable[str]] = None,
+    ) -> Iterator["HotspotBudgetTracker"]:
+        """Execute an atomic file-locked reload -> mutate -> save critical section across threads/processes."""
+        target = Path(path)
+        with _reentrant_snapshot_file_lock(target):
+            tracker = cls.load_snapshot(
+                target,
+                expected_subject_id=expected_subject_id,
+                fallback_now=fallback_now,
+                trusted_router_bssids=trusted_router_bssids,
+            )
+            yield tracker
+            tracker.save_snapshot(target)
 
     @classmethod
     def load_snapshot(
@@ -1095,7 +1713,9 @@ class HotspotBudgetTracker:
             return tracker
 
         try:
-            raw = json.loads(Path(path).read_text(encoding="utf-8"))
+            with _reentrant_snapshot_file_lock(Path(path)):
+                raw_text = Path(path).read_text(encoding="utf-8")
+            raw = json.loads(raw_text)
             if not isinstance(raw, dict):
                 return _locked_corrupt_tracker("SNAPSHOT_NOT_JSON_OBJECT")
             recorded_digest = raw.get("snapshot_integrity_sha256")
@@ -1138,6 +1758,9 @@ class HotspotBudgetTracker:
             for k, item in reservations_raw.items():
                 if not isinstance(item, dict) or item.get("task_run_id") != k:
                     return _locked_corrupt_tracker("RESERVATION_KEY_MISMATCH")
+                claim_mode = str(item.get("network_cost_mode_at_claim") or "METERED_HOTSPOT")
+                if claim_mode not in ("METERED_HOTSPOT", "UNMETERED"):
+                    return _locked_corrupt_tracker("INVALID_RESERVATION_CLAIM_MODE")
                 ok_r, v_r, _ = _validate_non_negative_int(item.get("reserved_bytes"), "reserved_bytes")
                 ok_mtx, v_mtx, _ = _validate_non_negative_int(
                     item.get("consumed_midstream_tx_bytes", 0), "consumed_midstream_tx_bytes"
@@ -1145,27 +1768,130 @@ class HotspotBudgetTracker:
                 ok_mrx, v_mrx, _ = _validate_non_negative_int(
                     item.get("consumed_midstream_rx_bytes", 0), "consumed_midstream_rx_bytes"
                 )
-                if not (ok_r and ok_mtx and ok_mrx):
+                default_h_res = v_r if claim_mode == "METERED_HOTSPOT" else 0
+                default_h_tx = v_mtx if claim_mode == "METERED_HOTSPOT" else 0
+                default_h_rx = v_mrx if claim_mode == "METERED_HOTSPOT" else 0
+                ok_hr, v_hr, _ = _validate_non_negative_int(
+                    item.get("hotspot_reserved_bytes", default_h_res), "hotspot_reserved_bytes"
+                )
+                ok_htx, v_htx, _ = _validate_non_negative_int(
+                    item.get("hotspot_consumed_tx_bytes", default_h_tx), "hotspot_consumed_tx_bytes"
+                )
+                ok_hrx, v_hrx, _ = _validate_non_negative_int(
+                    item.get("hotspot_consumed_rx_bytes", default_h_rx), "hotspot_consumed_rx_bytes"
+                )
+                ok_ptx, v_ptx, _ = _validate_non_negative_int(
+                    item.get("prior_days_hotspot_tx_bytes", 0), "prior_days_hotspot_tx_bytes"
+                )
+                ok_prx, v_prx, _ = _validate_non_negative_int(
+                    item.get("prior_days_hotspot_rx_bytes", 0), "prior_days_hotspot_rx_bytes"
+                )
+                ok_ntx, v_ntx, _ = _validate_non_negative_int(
+                    item.get("nic_epoch_base_hotspot_tx_bytes", 0), "nic_epoch_base_hotspot_tx_bytes"
+                )
+                ok_nrx, v_nrx, _ = _validate_non_negative_int(
+                    item.get("nic_epoch_base_hotspot_rx_bytes", 0), "nic_epoch_base_hotspot_rx_bytes"
+                )
+                ok_chk, v_chk, _ = _validate_non_negative_int(
+                    item.get("hotspot_in_flight_chunk_bytes", 0), "hotspot_in_flight_chunk_bytes"
+                )
+                raw_cbase = item.get("chunk_base_observed_total_bytes")
+                if raw_cbase is None:
+                    v_cbase: Optional[int] = None
+                    ok_cbase = True
+                else:
+                    ok_cbase, v_cbase_int, _ = _validate_non_negative_int(
+                        raw_cbase, "chunk_base_observed_total_bytes"
+                    )
+                    v_cbase = v_cbase_int if ok_cbase else None
+
+                if not (
+                    ok_r
+                    and ok_mtx
+                    and ok_mrx
+                    and ok_hr
+                    and ok_htx
+                    and ok_hrx
+                    and ok_ptx
+                    and ok_prx
+                    and ok_ntx
+                    and ok_nrx
+                    and ok_chk
+                    and ok_cbase
+                ):
                     return _locked_corrupt_tracker("INVALID_RESERVATION_BYTES")
+
+                last_sm = str(item.get("last_stream_mode") or claim_mode)
+                if last_sm not in ("METERED_HOTSPOT", "UNMETERED"):
+                    return _locked_corrupt_tracker("INVALID_RESERVATION_LAST_STREAM_MODE")
+
                 tracker.active_reservations[k] = TaskBudgetReservation(
                     task_run_id=k,
                     reserved_bytes=v_r,
                     consumed_midstream_tx_bytes=v_mtx,
                     consumed_midstream_rx_bytes=v_mrx,
                     claimed_at_utc=str(item.get("claimed_at_utc") or ""),
-                    network_cost_mode_at_claim=str(
-                        item.get("network_cost_mode_at_claim") or "METERED_HOTSPOT"
-                    ),
+                    network_cost_mode_at_claim=claim_mode,
                     requires_hotspot_recheck=bool(item.get("requires_hotspot_recheck", False)),
+                    hotspot_reserved_bytes=v_hr,
+                    hotspot_consumed_tx_bytes=v_htx,
+                    hotspot_consumed_rx_bytes=v_hrx,
+                    prior_days_hotspot_tx_bytes=v_ptx,
+                    prior_days_hotspot_rx_bytes=v_prx,
+                    nic_epoch_base_hotspot_tx_bytes=v_ntx,
+                    nic_epoch_base_hotspot_rx_bytes=v_nrx,
+                    hotspot_in_flight_chunk_bytes=v_chk,
+                    chunk_base_observed_total_bytes=v_cbase,
+                    last_stream_mode=last_sm,
+                    touched_hotspot_since_last_checkpoint=bool(
+                        item.get("touched_hotspot_since_last_checkpoint", claim_mode == "METERED_HOTSPOT")
+                    ),
                 )
 
             mode = body.get("last_network_cost_mode")
             if mode not in ("METERED_HOTSPOT", "UNMETERED"):
                 return _locked_corrupt_tracker("INVALID_PERSISTED_NETWORK_MODE")
             tracker.last_network_cost_mode = mode
-            tracker.last_nic_counter_tx = body.get("last_nic_counter_tx")
-            tracker.last_nic_counter_rx = body.get("last_nic_counter_rx")
+
+            nic_tx_raw = body.get("last_nic_counter_tx")
+            nic_rx_raw = body.get("last_nic_counter_rx")
+            if (nic_tx_raw is None) != (nic_rx_raw is None):
+                return _locked_corrupt_tracker("INCONSISTENT_NIC_COUNTER_PAIR")
+            if nic_tx_raw is not None:
+                ok_lntx, v_lntx, _ = _validate_non_negative_int(nic_tx_raw, "last_nic_counter_tx")
+                ok_lnrx, v_lnrx, _ = _validate_non_negative_int(nic_rx_raw, "last_nic_counter_rx")
+                if not (ok_lntx and ok_lnrx):
+                    return _locked_corrupt_tracker("INVALID_PERSISTED_NIC_COUNTERS")
+                tracker.last_nic_counter_tx = v_lntx
+                tracker.last_nic_counter_rx = v_lnrx
+            else:
+                tracker.last_nic_counter_tx = None
+                tracker.last_nic_counter_rx = None
             tracker.last_nic_boot_epoch = body.get("last_nic_boot_epoch")
+
+            ok_iatx, v_iatx, _ = _validate_non_negative_int(
+                body.get("inflight_nic_attributed_tx_bytes", 0), "inflight_nic_attributed_tx_bytes"
+            )
+            ok_iarx, v_iarx, _ = _validate_non_negative_int(
+                body.get("inflight_nic_attributed_rx_bytes", 0), "inflight_nic_attributed_rx_bytes"
+            )
+            ok_pstx, v_pstx, _ = _validate_non_negative_int(
+                body.get("pending_settled_nic_credit_tx_bytes", 0), "pending_settled_nic_credit_tx_bytes"
+            )
+            ok_psrx, v_psrx, _ = _validate_non_negative_int(
+                body.get("pending_settled_nic_credit_rx_bytes", 0), "pending_settled_nic_credit_rx_bytes"
+            )
+            if not (ok_iatx and ok_iarx and ok_pstx and ok_psrx):
+                return _locked_corrupt_tracker("INVALID_PERSISTED_NIC_ATTRIBUTION_BYTES")
+            tracker.inflight_nic_attributed_tx_bytes = v_iatx
+            tracker.inflight_nic_attributed_rx_bytes = v_iarx
+            tracker.pending_settled_nic_credit_tx_bytes = v_pstx
+            tracker.pending_settled_nic_credit_rx_bytes = v_psrx
+            rebase_flag = body.get("nic_rebaseline_required_on_hotspot", False)
+            if not isinstance(rebase_flag, bool):
+                return _locked_corrupt_tracker("INVALID_NIC_REBASELINE_BOOL")
+            tracker.nic_rebaseline_required_on_hotspot = rebase_flag
+
             tracker.anomaly_lock_reason = body.get("anomaly_lock_reason")
             rev = body.get("state_revision")
             if isinstance(rev, bool) or not isinstance(rev, int) or rev < 1:
@@ -1189,15 +1915,24 @@ def evaluate_encrypted_backup_321_contract(
             False, "FAIL", "FAIL", False, ("RECORD_NOT_MAPPING",)
         )
 
-    # 1, 2, 3: >= 3 distinct copies, >= 2 independent fault domains/media, >= 1 offsite copy
+    # 1, 2, 3 (D2-F05 ①): Strictly separate (a) physical storage medium, (b) independent fault domain,
+    # (c) logical storage tier, (d) independent host, and (e) offsite copy isolation.
     primary_host = str(record.get("primary_anchor_host_id") or "").strip()
+    primary_site = str(record.get("primary_anchor_site_id") or "").strip()
     if not primary_host:
         violations.append("MISSING_PRIMARY_ANCHOR_HOST_ID")
 
     copies = record.get("copies")
     distinct_copy_ids: Set[str] = set()
-    fault_domains: Set[str] = set()
-    offsite_count = 0
+    distinct_physical_media: Set[str] = set()
+    distinct_host_medium_placements: Set[Tuple[str, str]] = set()
+    independent_fault_domains: Set[str] = set()
+    distinct_hosts: Set[str] = set()
+    medium_to_fault_domain: Dict[str, str] = {}
+    host_fdomain_without_explicit_medium: Set[Tuple[str, str]] = set()
+    host_storage_paths: Dict[str, Set[str]] = {}
+
+    parsed_copies: List[Dict[str, Any]] = []
     if not isinstance(copies, Sequence) or isinstance(copies, (str, bytes)):
         violations.append("INVALID_COPIES_LIST")
     else:
@@ -1208,21 +1943,123 @@ def evaluate_encrypted_backup_321_contract(
             cid = str(cp.get("copy_id") or "").strip()
             host_id = str(cp.get("host_id") or "").strip()
             fdomain = str(cp.get("fault_domain_id") or "").strip()
-            media_kind = str(cp.get("media_or_tier") or "").strip()
-            if not cid or not host_id or not fdomain or not media_kind:
+            explicit_medium_id = str(cp.get("physical_medium_id") or "").strip()
+            medium_type = str(cp.get("physical_medium_type") or "").strip()
+            storage_tier = str(cp.get("storage_tier") or "").strip()
+            legacy_media_or_tier = str(cp.get("media_or_tier") or "").strip()
+            site_id = str(cp.get("site_id") or "").strip()
+            storage_path = str(cp.get("storage_path") or "").strip()
+            is_offsite_raw = cp.get("is_offsite")
+
+            if not cid or not host_id or not fdomain or (not explicit_medium_id and not legacy_media_or_tier):
                 violations.append(f"COPY_{idx}_INCOMPLETE_METADATA")
                 continue
+            if is_offsite_raw is not None and not isinstance(is_offsite_raw, bool):
+                violations.append(f"COPY_{idx}_INVALID_IS_OFFSITE_BOOL")
+                continue
+
             if cid in distinct_copy_ids:
                 violations.append(f"DUPLICATE_COPY_ID:{cid}")
             distinct_copy_ids.add(cid)
-            fault_domains.add(f"{fdomain}::{media_kind}")
-            if cp.get("is_offsite") is True and primary_host and host_id != primary_host:
-                offsite_count += 1
 
-    if len(distinct_copy_ids) < 3:
-        violations.append(f"INSUFFICIENT_TOTAL_COPIES:{len(distinct_copy_ids)}<3")
-    if len(fault_domains) < 2:
-        violations.append(f"INSUFFICIENT_INDEPENDENT_FAULT_DOMAINS:{len(fault_domains)}<2")
+            if fdomain.lower() in LOGICAL_STORAGE_TIER_LABELS:
+                violations.append(f"LOGICAL_TIER_CANNOT_BE_FAULT_DOMAIN:{cid}:{fdomain}")
+
+            if medium_type and medium_type.upper() not in ALLOWED_PHYSICAL_MEDIUM_TYPES:
+                violations.append(f"INVALID_PHYSICAL_MEDIUM_TYPE:{cid}:{medium_type}")
+
+            # Resolve physical medium strictly WITHOUT allowing logical storage_tier / media_or_tier labels to spoof media or fault domains
+            if explicit_medium_id:
+                if explicit_medium_id.lower() in LOGICAL_STORAGE_TIER_LABELS:
+                    violations.append(f"LOGICAL_TIER_CANNOT_BE_PHYSICAL_MEDIUM:{cid}:{explicit_medium_id}")
+                effective_medium_id = explicit_medium_id
+            else:
+                if legacy_media_or_tier.lower() in LOGICAL_STORAGE_TIER_LABELS:
+                    violations.append(f"LOGICAL_TIER_WITHOUT_PHYSICAL_MEDIUM_ID:{cid}:{legacy_media_or_tier}")
+                    effective_medium_id = f"{host_id}::{fdomain}"
+                elif (host_id, fdomain) in host_fdomain_without_explicit_medium:
+                    violations.append(
+                        f"SAME_HOST_FAULT_DOMAIN_LOGICAL_LABEL_SPOOFING:{cid}:{host_id}:{fdomain}"
+                    )
+                    effective_medium_id = f"{host_id}::{fdomain}"
+                else:
+                    host_fdomain_without_explicit_medium.add((host_id, fdomain))
+                    effective_medium_id = f"{host_id}::{legacy_media_or_tier}"
+
+            # A single physical medium CANNOT belong to two different independent fault domains!
+            prev_fd = medium_to_fault_domain.get(effective_medium_id)
+            if prev_fd is not None and prev_fd != fdomain:
+                violations.append(
+                    f"SAME_PHYSICAL_MEDIUM_CANNOT_SPAN_FAULT_DOMAINS:{effective_medium_id}:{prev_fd}!={fdomain}"
+                )
+            else:
+                medium_to_fault_domain[effective_medium_id] = fdomain
+
+            # Forbid same-medium / same-host-same-disk multi-directory copy spoofing
+            if effective_medium_id in distinct_physical_media:
+                violations.append(f"SAME_PHYSICAL_MEDIUM_SHARED_BY_MULTIPLE_COPIES:{effective_medium_id}")
+            if (host_id, effective_medium_id) in distinct_host_medium_placements:
+                violations.append(f"SAME_HOST_AND_MEDIUM_MULTI_DIR_COPY_FORBIDDEN:{host_id}:{effective_medium_id}")
+            if storage_path:
+                norm_path = storage_path.replace("\\", "/").rstrip("/") or "/"
+                seen_paths = host_storage_paths.setdefault(host_id, set())
+                if norm_path in seen_paths:
+                    violations.append(f"DUPLICATE_STORAGE_PATH_ON_HOST:{host_id}:{norm_path}")
+                seen_paths.add(norm_path)
+
+            distinct_physical_media.add(effective_medium_id)
+            distinct_host_medium_placements.add((host_id, effective_medium_id))
+            # Fault domain count uses ONLY independent fault_domain_id (never fdomain::storage_tier / fdomain::media_or_tier!)
+            independent_fault_domains.add(fdomain)
+            distinct_hosts.add(host_id)
+
+            parsed_copies.append(
+                {
+                    "copy_id": cid,
+                    "host_id": host_id,
+                    "fault_domain_id": fdomain,
+                    "physical_medium_id": effective_medium_id,
+                    "storage_tier": storage_tier,
+                    "site_id": site_id,
+                    "is_offsite": is_offsite_raw is True,
+                }
+            )
+
+    primary_fault_domains = {c["fault_domain_id"] for c in parsed_copies if c["host_id"] == primary_host}
+    primary_physical_media = {c["physical_medium_id"] for c in parsed_copies if c["host_id"] == primary_host}
+    primary_sites = ({primary_site} if primary_site else set()) | {
+        c["site_id"] for c in parsed_copies if c["host_id"] == primary_host and c["site_id"]
+    }
+
+    offsite_count = 0
+    for c in parsed_copies:
+        if not c["is_offsite"]:
+            continue
+        if primary_host and c["host_id"] == primary_host:
+            violations.append(f"OFFSITE_COPY_CANNOT_RESIDE_ON_PRIMARY_HOST:{c['copy_id']}")
+            continue
+        if c["fault_domain_id"] in primary_fault_domains:
+            violations.append(f"OFFSITE_COPY_SHARES_PRIMARY_FAULT_DOMAIN:{c['copy_id']}:{c['fault_domain_id']}")
+            continue
+        if c["physical_medium_id"] in primary_physical_media:
+            violations.append(f"OFFSITE_COPY_SHARES_PRIMARY_PHYSICAL_MEDIUM:{c['copy_id']}:{c['physical_medium_id']}")
+            continue
+        if c["site_id"] and c["site_id"] in primary_sites:
+            violations.append(f"OFFSITE_COPY_SHARES_PRIMARY_SITE:{c['copy_id']}:{c['site_id']}")
+            continue
+        if primary_host:
+            offsite_count += 1
+
+    if len(distinct_copy_ids) < 3 or len(distinct_host_medium_placements) < 3:
+        violations.append(
+            f"INSUFFICIENT_TOTAL_COPIES:{min(len(distinct_copy_ids), len(distinct_host_medium_placements))}<3"
+        )
+    if len(distinct_physical_media) < 2:
+        violations.append(f"INSUFFICIENT_INDEPENDENT_PHYSICAL_MEDIA:{len(distinct_physical_media)}<2")
+    if len(independent_fault_domains) < 2:
+        violations.append(f"INSUFFICIENT_INDEPENDENT_FAULT_DOMAINS:{len(independent_fault_domains)}<2")
+    if len(distinct_hosts) < 2:
+        violations.append(f"INSUFFICIENT_INDEPENDENT_HOSTS:{len(distinct_hosts)}<2")
     if offsite_count < 1:
         violations.append("MISSING_OFFSITE_COPY")
 

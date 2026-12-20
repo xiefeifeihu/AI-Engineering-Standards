@@ -956,6 +956,295 @@ class TestV330CloudReleaseAndPlaywrightE2EContract(unittest.TestCase):
         }
         self.assertFalse(self.run_v330_gate.is_valid(sim_runtime))
 
+    def test_12_d2_f04_cloud_evidence_end_to_end_consistency(self) -> None:
+        """D2-F04: Enforce end-to-end deployment_target non-downgrade, 4 CLOUD_CONTROL_ANCHOR remote_connection
+        constants (synchronized across Schema & Python), commit consistency, anti-floating tags, rollback image
+        anti-collision, non-success terminal state anti-PASS, and candidate-only environment rejection."""
+        proj, rec = make_valid_v330_cloud_record()
+
+        # Build full Schema-conformant v3.3.0 payload for Schema <-> Python parity assertions
+        schema_doc = {
+            "standard_id": "STD-032",
+            "service": "AI-Hub",
+            "version": "v0.23.0",
+            "tag": "v0.23.0",
+            "pipeline_status": "PASS",
+            "release_profile": "PERSONAL_LOCAL",
+            "deployment_target": "CLOUD_CONTROL_ANCHOR",
+            "terminal_release_state": "RELEASE_SUCCEEDED",
+            "stages": [
+                "PLAN", "CODE", "DEV_TEST", "SECURITY_SCAN", "BUILD", "PACKAGE",
+                "PUBLISH", "DEPLOY", "RUNTIME_VERIFY", "SMOKE_TEST", "PRODUCTION_RELEASE", "TAG",
+            ],
+            "commit_identity": {
+                "LOCAL_HEAD": SHA_TARGET,
+                "REMOTE_HEAD": SHA_TARGET,
+                "TAG_COMMIT": SHA_TARGET,
+                "BUILD_COMMIT": SHA_TARGET,
+                "LIVE_COMMIT": SHA_TARGET,
+                "all_consistent": True,
+            },
+            "gates": {
+                "SOURCE": {"git_clean": True, "secret_scan": True, "passed": True},
+                "DEV_TEST": {"unit_test": True, "contract_test": True, "integration_test": True, "e2e": True, "passed": True},
+                "BUILD": {"build_metadata_generated": True, "passed": True},
+                "PACKAGE": {"artifact_sha256": "1" * 64, "passed": True},
+                "DEPLOY": {"runtime_probe": True, "technology_agnostic": True, "docker_bound": False, "passed": True},
+                "SMOKE": {"minimal_business_verification": True, "passed": True},
+            },
+            "artifacts": {
+                "layout_valid": True,
+                "docs_clean": True,
+                "package_path": ".artifacts/packages/Acceptance-HUB-CLOUD-PATCH-01-v0.23.0.zip",
+                "package_sha256": "1" * 64,
+            },
+            "runtime_acceptance": True,
+            "rollback_contract": {
+                "technology_agnostic": True,
+                "docker_bound": False,
+                "target_tag": "v0.22.0",
+                "verified": True,
+            },
+            "timestamp": "2026-12-20T06:15:00Z",
+            "cloud_anchor_release": make_valid_cloud_anchor_block(),
+        }
+        jsonschema.validate(instance=schema_doc, schema=self.rel_eng_schema)
+        self.rel_v330_gate.validate(schema_doc)
+
+        # 1. deployment_target end-to-end non-downgrade across project / record / release_identity / release_mutex
+        for label, p_mut, r_mut, s_mut in (
+            (
+                "nested_downgraded_to_local_wsl",
+                lambda p: None,
+                lambda r: (
+                    r["cloud_anchor_release"]["release_identity"].update(deployment_target="LOCAL_WSL"),
+                    r["cloud_anchor_release"]["release_mutex"].update(deployment_target="LOCAL_WSL"),
+                ),
+                lambda s: (
+                    s["cloud_anchor_release"]["release_identity"].update(deployment_target="LOCAL_WSL"),
+                    s["cloud_anchor_release"]["release_mutex"].update(deployment_target="LOCAL_WSL"),
+                ),
+            ),
+            (
+                "outer_downgraded_to_local_wsl",
+                lambda p: p.update(deployment_target="LOCAL_WSL"),
+                lambda r: r.update(deployment_target="LOCAL_WSL"),
+                lambda s: s.update(deployment_target="LOCAL_WSL"),
+            ),
+            (
+                "mutex_target_mismatch",
+                lambda p: None,
+                lambda r: r["cloud_anchor_release"]["release_mutex"].update(deployment_target="LOCAL_WSL"),
+                lambda s: s["cloud_anchor_release"]["release_mutex"].update(deployment_target="LOCAL_WSL"),
+            ),
+        ):
+            bad_p, bad_r = copy.deepcopy(proj), copy.deepcopy(rec)
+            p_mut(bad_p)
+            r_mut(bad_r)
+            with self.subTest(target_downgrade=label), self.assertRaises(ValueError):
+                validate(bad_p, bad_r)
+            bad_s = copy.deepcopy(schema_doc)
+            s_mut(bad_s)
+            self.assertFalse(self.rel_v330_gate.is_valid(bad_s), f"Schema failed to reject {label}")
+
+        # 2. Cloud Anchor mandatory 4 remote_connection constants synchronized across Schema & Python
+        for conn_key, bad_val in (
+            ("network_plane", "LOCAL_LOOPBACK_OR_WSL"),
+            ("public_exposure_required", True),
+            ("host_identity_verified", False),
+            ("strict_host_key_checking_disabled", True),
+        ):
+            bad_r = copy.deepcopy(rec)
+            bad_r["cloud_anchor_release"]["remote_connection"][conn_key] = bad_val
+            with self.subTest(remote_conn=conn_key), self.assertRaises(ValueError):
+                validate(proj, bad_r)
+            bad_s = copy.deepcopy(schema_doc)
+            bad_s["cloud_anchor_release"]["remote_connection"][conn_key] = bad_val
+            self.assertFalse(self.rel_v330_gate.is_valid(bad_s), f"Schema failed to reject {conn_key}={bad_val}")
+
+        # SSH space syntax `-o "StrictHostKeyChecking no"` rejected by both Schema & Python
+        bad_ssh_space = copy.deepcopy(rec)
+        bad_ssh_space["cloud_anchor_release"]["release_steps"][2]["command"] = (
+            'ssh -o "StrictHostKeyChecking no" deploy@oci-161.private verify'
+        )
+        with self.assertRaises(ValueError):
+            validate(proj, bad_ssh_space)
+        bad_s_ssh = copy.deepcopy(schema_doc)
+        bad_s_ssh["cloud_anchor_release"]["release_steps"][2]["command"] = (
+            'ssh -o "StrictHostKeyChecking no" deploy@oci-161.private verify'
+        )
+        self.assertFalse(self.rel_v330_gate.is_valid(bad_s_ssh))
+
+        # 3. Source / tested / live / scenario commit conflicts
+        SHA_OTHER = "c" * 40
+        for c_label, mut in (
+            ("root_source_commit_conflict", lambda r: r.update(source_commit=SHA_OTHER)),
+            ("root_tested_commit_conflict", lambda r: r.update(tested_commit=SHA_OTHER)),
+            ("root_live_commit_conflict", lambda r: r.update(live_commit=SHA_OTHER)),
+            ("observed_live_commit_conflict", lambda r: r["cloud_anchor_release"]["online_acceptance"].update(observed_live_commit=SHA_OTHER)),
+            ("candidate_version_commit_suffix_conflict", lambda r: r["cloud_anchor_release"]["release_identity"].update(candidate_running_version=f"v0.23.0@{SHA_OTHER[:12]}")),
+            ("playwright_scenario_live_commit_conflict", lambda r: r["playwright_user_journey_acceptance"]["scenarios"][0].update(
+                entry_and_runtime_identity=f"https://hub.in.private | LIVE_COMMIT={SHA_OTHER} | DIGEST={DIG_TARGET}"
+            )),
+            ("playwright_scenario_digest_conflict", lambda r: r["playwright_user_journey_acceptance"]["scenarios"][0].update(
+                entry_and_runtime_identity=f"https://hub.in.private | LIVE_COMMIT={SHA_TARGET} | DIGEST={DIG_PREV}"
+            )),
+            ("commit_identity_inconsistent", lambda r: r.update(commit_identity={"LOCAL_HEAD": SHA_TARGET, "LIVE_COMMIT": SHA_OTHER, "all_consistent": False})),
+        ):
+            bad_c = copy.deepcopy(rec)
+            mut(bad_c)
+            with self.subTest(commit_conflict=c_label), self.assertRaises(ValueError):
+                validate(proj, bad_c)
+
+        # 4. Expanded floating tags (:main, :edge, :dev, :canary, :staging, :nightly) & rollback image collisions
+        for fl_tag in ("ai-hub:main", "ai-hub:edge", "ai-hub:dev", "ai-hub:canary", "ai-hub:nightly", "staging"):
+            bad_fl = copy.deepcopy(rec)
+            bad_fl["cloud_anchor_release"]["release_identity"]["candidate_running_version"] = fl_tag
+            with self.subTest(floating_tag=fl_tag), self.assertRaises(ValueError):
+                validate(proj, bad_fl)
+            bad_s_fl = copy.deepcopy(schema_doc)
+            bad_s_fl["cloud_anchor_release"]["release_identity"]["candidate_running_version"] = fl_tag
+            self.assertFalse(self.rel_v330_gate.is_valid(bad_s_fl))
+
+        # Rollback image digest identical to candidate artifact_digest (or same underlying 64-hex with repo@ prefix) MUST block
+        for rb_collision in (DIG_TARGET, f"ghcr.io/xiefeifeihu/ai-hub@{DIG_TARGET}"):
+            bad_rb_img = copy.deepcopy(rec)
+            bad_rb_img["cloud_anchor_release"]["rollback_point"]["previous_image_digest"] = rb_collision
+            with self.subTest(rollback_collision=rb_collision), self.assertRaises(ValueError):
+                validate(proj, bad_rb_img)
+
+        bad_rb_commit = copy.deepcopy(rec)
+        bad_rb_commit["previous_commit"] = SHA_TARGET
+        bad_rb_commit["cloud_anchor_release"]["rollback_point"]["previous_commit"] = SHA_TARGET
+        with self.assertRaises(ValueError):
+            validate(proj, bad_rb_commit)
+
+        bad_rb_alias = copy.deepcopy(rec)
+        bad_rb_alias["cloud_anchor_release"]["rollback_point"]["convenience_alias"] = ":latest"
+        with self.assertRaises(ValueError):
+            validate(proj, bad_rb_alias)
+
+        # 5. Non-success terminal state or failed scenario marked PASS
+        bad_sc_fail = copy.deepcopy(rec)
+        bad_sc_fail["playwright_user_journey_acceptance"]["scenarios"][0]["actual_result"] = "FAIL"
+        with self.assertRaises(ValueError):
+            validate(proj, bad_sc_fail)
+
+        for non_ok_state in ("RELEASE_FAILED_ROLLED_BACK", "RUNTIME_IDENTITY_UNVERIFIABLE", "ACCEPTANCE_INCOMPLETE"):
+            bad_st = copy.deepcopy(rec)
+            bad_st["terminal_release_state"] = non_ok_state
+            bad_st["status"] = "PASS"
+            with self.subTest(non_ok_pass=non_ok_state), self.assertRaises(ValueError):
+                validate_release_audit_record(proj, bad_st)
+
+        # 6. Candidate-only / staging / loopback / missing-evidence-origin environment posing as formal Cloud Anchor acceptance
+        for cand_url in (
+            "http://127.0.1.1:18080/health",
+            "http://0.0.0.0:18080/health",
+            "http://host.docker.internal:18080/health",
+            "https://staging.hub.in.private/health",
+            "https://hub-canary.in.private/health",
+            "https://hub.in.private:5173/health",
+            "https://hub.in.private/candidate/health",
+        ):
+            bad_u = copy.deepcopy(rec)
+            bad_u["cloud_anchor_release"]["online_acceptance"]["live_entry_url"] = cand_url
+            with self.subTest(candidate_live_url=cand_url), self.assertRaises(ValueError):
+                validate(proj, bad_u)
+
+        bad_missing_origin = copy.deepcopy(rec)
+        bad_missing_origin["cloud_anchor_release"]["online_acceptance"].pop("evidence_origin")
+        with self.assertRaises(ValueError):
+            validate(proj, bad_missing_origin)
+
+        bad_env_tier = copy.deepcopy(rec)
+        bad_env_tier["environment_tier"] = "CANDIDATE"
+        with self.assertRaises(ValueError):
+            validate(proj, bad_env_tier)
+
+    def test_13_d2_f05_effective_deployment_target_structured_roles_and_local_wsl_anti_bypass(self) -> None:
+        """D2-F05 ②: _detect_effective_deployment_target() prioritizes structured step roles, stays 100% compatible
+        with v3.2.x pure-local & auxiliary SSH git/backup steps, and blocks explicit LOCAL_WSL from bypassing remote deploy gates."""
+        from tools.validate_personal_local import _detect_effective_deployment_target
+
+        # 1. Legitimate v3.2.x pure-local workflow + auxiliary SSH git push & encrypted rsync offsite backup stays LOCAL_WSL!
+        local_proj = make_legacy_v32x_local_project()
+        local_rec = make_legacy_v32x_local_record(ui_changed=False)
+        for run in local_rec["runs"]:
+            if run["name"] == "push":
+                run["command"] = "git push git@github.com:xiefeifeihu/AI-Engineering-Hub.git main"
+            elif run["name"] == "rollback_ready":
+                run["command"] = "rsync -az .backup/hub-state.age backup@nas.in.private:/vol1/encrypted-backups/"
+        self.assertEqual(_detect_effective_deployment_target(local_proj, local_rec), "LOCAL_WSL")
+        validate(local_proj, local_rec)
+
+        # Structured auxiliary backup role on explicit LOCAL_WSL also stays LOCAL_WSL cleanly
+        local_proj_explicit = dict(local_proj, deployment_target="LOCAL_WSL")
+        local_rec_structured = copy.deepcopy(local_rec)
+        local_rec_structured["deployment_target"] = "LOCAL_WSL"
+        for run in local_rec_structured["runs"]:
+            if run["name"] == "push":
+                run["role"] = "GIT_REMOTE_BACKUP_PUSH"
+                run["target_scope"] = "GIT_REMOTE_ORIGIN"
+            elif run["name"] == "rollback_ready":
+                run["role"] = "OFFSITE_BACKUP_PUSH"
+                run["target_scope"] = "AUXILIARY_BACKUP_TARGET"
+            elif run["name"] == "deploy":
+                run["role"] = "LOCAL_WSL_DEPLOY"
+                run["target_scope"] = "LOCAL_WSL"
+        self.assertEqual(_detect_effective_deployment_target(local_proj_explicit, local_rec_structured), "LOCAL_WSL")
+        validate(local_proj_explicit, local_rec_structured)
+
+        # 2. Structured remote deploy role without SSH regex escalates to CLOUD_CONTROL_ANCHOR when outer target omitted,
+        # AND blocks when outer target explicitly declares LOCAL_WSL!
+        structured_remote = make_legacy_v32x_local_record(ui_changed=False)
+        for run in structured_remote["runs"]:
+            if run["name"] == "deploy":
+                run["role"] = "CLOUD_ANCHOR_DEPLOY"
+                run["command"] = "python scripts/private_anchor_rollout.py --apply"
+        self.assertEqual(_detect_effective_deployment_target(local_proj, structured_remote), "CLOUD_CONTROL_ANCHOR")
+        with self.assertRaises(ValueError):
+            validate(local_proj, structured_remote)  # Missing cloud_anchor_release block!
+
+        bypass_attempt_structured = copy.deepcopy(structured_remote)
+        bypass_attempt_structured["deployment_target"] = "LOCAL_WSL"
+        with self.assertRaises(ValueError):
+            _detect_effective_deployment_target(local_proj_explicit, bypass_attempt_structured)
+        with self.assertRaises(ValueError):
+            validate(local_proj_explicit, bypass_attempt_structured)
+
+        # 3. Explicit LOCAL_WSL trying to smuggle real remote SSH / DOCKER_HOST=ssh:// / remote docker context deploy MUST block!
+        for smuggled_cmd in (
+            "ssh deploy@oci-161.private 'docker compose up -d'",
+            "DOCKER_HOST=ssh://deploy@oci-161.private docker compose up -d",
+            "docker --context oci-161-remote compose up -d",
+        ):
+            bypass_cmd = make_legacy_v32x_local_record(ui_changed=False)
+            bypass_cmd["deployment_target"] = "LOCAL_WSL"
+            for run in bypass_cmd["runs"]:
+                if run["name"] == "deploy":
+                    run["command"] = smuggled_cmd
+            with self.subTest(smuggled_cmd=smuggled_cmd), self.assertRaises(ValueError):
+                validate(local_proj_explicit, bypass_cmd)
+
+        # 4. Spoofing `role="AUXILIARY_BACKUP_SYNC"` on `deploy` step (or hiding `ssh ... docker compose up -d` inside backup step) MUST block!
+        spoof_deploy_role = make_legacy_v32x_local_record(ui_changed=False)
+        spoof_deploy_role["deployment_target"] = "LOCAL_WSL"
+        for run in spoof_deploy_role["runs"]:
+            if run["name"] == "deploy":
+                run["role"] = "AUXILIARY_BACKUP_SYNC"
+        with self.assertRaises(ValueError):
+            validate(local_proj_explicit, spoof_deploy_role)
+
+        spoof_backup_cmd = make_legacy_v32x_local_record(ui_changed=False)
+        spoof_backup_cmd["deployment_target"] = "LOCAL_WSL"
+        for run in spoof_backup_cmd["runs"]:
+            if run["name"] == "rollback_ready":
+                run["role"] = "AUXILIARY_BACKUP_SYNC"
+                run["command"] = "ssh deploy@oci-161.private 'docker compose up -d'"
+        with self.assertRaises(ValueError):
+            validate(local_proj_explicit, spoof_backup_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()

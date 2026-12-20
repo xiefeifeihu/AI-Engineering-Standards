@@ -552,6 +552,17 @@
         },
         "obeys_hotspot_traffic_guard": {
           "const": true
+        },
+        "min_distinct_physical_media": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "min_independent_hosts": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "allow_logical_tier_as_fault_domain": {
+          "const": false
         }
       }
     }

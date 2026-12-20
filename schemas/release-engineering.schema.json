@@ -386,6 +386,32 @@
         "ACCEPTANCE_INCOMPLETE"
       ]
     },
+    "entry_kind": {
+      "type": "string",
+      "enum": [
+        "LIVE_PRODUCTION_ENTRY",
+        "CANDIDATE_PRECHECK_ENTRY",
+        "ISOLATED_TEST_ENTRY",
+        "NON_RUNTIME_ARTIFACT"
+      ]
+    },
+    "evidence_origin": {
+      "type": "string",
+      "enum": ["LIVE_PRODUCTION", "CANDIDATE_ISOLATED", "SIMULATED_FIXTURE"]
+    },
+    "environment_tier": {
+      "type": "string",
+      "enum": ["LIVE_PRODUCTION", "CANDIDATE", "PRECHECK", "STAGING", "SHADOW", "SIMULATED"]
+    },
+    "overall_status": {
+      "type": "string"
+    },
+    "status": {
+      "type": "string"
+    },
+    "release_succeeded": {
+      "type": "boolean"
+    },
     "cloud_anchor_release": {
       "type": "object",
       "description": "v3.3.0 PERSONAL_LOCAL Cloud Anchor 8-step remote release, mutex, rollback & online acceptance contract (STD-032 §1.3.3)",
@@ -415,40 +441,88 @@
             { "properties": { "step": { "const": "live_production_entry_acceptance" } }, "required": ["step"] },
             { "properties": { "step": { "const": "final_confirmation_or_auto_rollback" } }, "required": ["step"] }
           ],
-          "items": {
-            "type": "object",
-            "additionalProperties": false,
-            "required": ["step", "executed", "status", "exit_code", "command", "log_ref"],
-            "properties": {
-              "step": {
-                "type": "string",
-                "enum": [
-                  "local_code_and_security_verify",
-                  "candidate_build",
-                  "remote_candidate_identity_verify",
-                  "candidate_startup_and_health_check",
-                  "private_entry_precheck",
-                  "controlled_cutover",
-                  "live_production_entry_acceptance",
-                  "final_confirmation_or_auto_rollback"
+          "allOf": [
+            {
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["step", "executed", "status", "exit_code", "command", "log_ref"],
+                "properties": {
+                  "step": {
+                    "type": "string",
+                    "enum": [
+                      "local_code_and_security_verify",
+                      "candidate_build",
+                      "remote_candidate_identity_verify",
+                      "candidate_startup_and_health_check",
+                      "private_entry_precheck",
+                      "controlled_cutover",
+                      "live_production_entry_acceptance",
+                      "final_confirmation_or_auto_rollback"
+                    ]
+                  },
+                  "executed": { "type": "boolean" },
+                  "status": {
+                    "type": "string",
+                    "enum": ["PASS", "FAIL", "BLOCK", "SKIPPED_ON_UPSTREAM_FAILURE"]
+                  },
+                  "exit_code": { "type": ["integer", "null"] },
+                  "command": {
+                    "type": "string",
+                    "minLength": 1,
+                    "not": {
+                      "pattern": "([Ss][Tt][Rr][Ii][Cc][Tt][Hh][Oo][Ss][Tt][Kk][Ee][Yy][Cc][Hh][Ee][Cc][Kk][Ii][Nn][Gg]\\s*(=|\\s)\\s*[Nn][Oo]|[Uu][Ss][Ee][Rr][Kk][Nn][Oo][Ww][Nn][Hh][Oo][Ss][Tt][Ss][Ff][Ii][Ll][Ee]\\s*(=|\\s)\\s*/dev/null|--insecure\\b|verify\\s*=\\s*[Ff]alse|(?<![0-9]):2375\\b)"
+                    }
+                  },
+                  "log_ref": { "type": "string", "minLength": 1 },
+                  "started_at": { "type": "string" },
+                  "finished_at": { "type": "string" }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": { "status": { "const": "PASS" } },
+                      "required": ["status"]
+                    },
+                    "then": {
+                      "properties": {
+                        "executed": { "const": true },
+                        "exit_code": { "const": 0 }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": { "executed": { "const": false } },
+                      "required": ["executed"]
+                    },
+                    "then": {
+                      "properties": {
+                        "status": { "enum": ["BLOCK", "SKIPPED_ON_UPSTREAM_FAILURE"] }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "executed": { "const": true },
+                        "status": { "enum": ["FAIL", "BLOCK"] }
+                      },
+                      "required": ["executed", "status"]
+                    },
+                    "then": {
+                      "properties": {
+                        "exit_code": {
+                          "type": "integer",
+                          "not": { "const": 0 }
+                        }
+                      }
+                    }
+                  }
                 ]
-              },
-              "executed": { "type": "boolean" },
-              "status": {
-                "type": "string",
-                "enum": ["PASS", "FAIL", "BLOCK", "SKIPPED_ON_UPSTREAM_FAILURE"]
-              },
-              "exit_code": { "type": ["integer", "null"] },
-              "command": {
-                "type": "string",
-                "minLength": 1,
-                "not": { "pattern": "([Ss][Tt][Rr][Ii][Cc][Tt][Hh][Oo][Ss][Tt][Kk][Ee][Yy][Cc][Hh][Ee][Cc][Kk][Ii][Nn][Gg]\\s*=\\s*[Nn][Oo]|[Uu][Ss][Ee][Rr][Kk][Nn][Oo][Ww][Nn][Hh][Oo][Ss][Tt][Ss][Ff][Ii][Ll][Ee]\\s*=\\s*/dev/null)" }
-              },
-              "log_ref": { "type": "string", "minLength": 1 },
-              "started_at": { "type": "string" },
-              "finished_at": { "type": "string" }
+              }
             }
-          }
+          ]
         },
         "release_identity": {
           "type": "object",
@@ -476,7 +550,7 @@
             },
             "artifact_digest": {
               "type": "string",
-              "pattern": "^(sha256:[0-9a-f]{64}|[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64})$"
+              "pattern": "^(sha256:(?!0{64}$)[0-9a-f]{64}|[A-Za-z0-9._/-]+@sha256:(?!0{64}$)[0-9a-f]{64})$"
             },
             "deployment_target": {
               "type": "string",
@@ -485,19 +559,49 @@
             "previous_running_version": {
               "type": "string",
               "minLength": 3,
-              "not": { "pattern": "^([^@]*:(latest|prev)|latest|prev)$" }
+              "not": {
+                "pattern": "^([^@\\s]*:([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt])|([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt]))(@.*)?$"
+              }
             },
             "candidate_running_version": {
               "type": "string",
               "minLength": 3,
-              "not": { "pattern": "^([^@]*:(latest|prev)|latest|prev)$" }
+              "not": {
+                "pattern": "^([^@\\s]*:([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt])|([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt]))(@.*)?$"
+              }
             },
             "final_running_version": {
               "type": "string",
               "minLength": 3,
-              "not": { "pattern": "^([^@]*:(latest|prev)|latest|prev)$" }
+              "not": {
+                "pattern": "^([^@\\s]*:([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt])|([Ll][Aa][Tt][Ee][Ss][Tt]|[Pp][Rr][Ee][Vv]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt]))(@.*)?$"
+              }
             }
-          }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "artifact_kind": { "const": "REGISTRY_REPODIGEST" } },
+                "required": ["artifact_kind"]
+              },
+              "then": {
+                "properties": {
+                  "artifact_digest": { "pattern": "^[A-Za-z0-9._/-]+@sha256:(?!0{64}$)[0-9a-f]{64}$" }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": { "artifact_kind": { "enum": ["LOCAL_DOCKER_IMAGE_ID", "FILE_SHA256"] } },
+                "required": ["artifact_kind"]
+              },
+              "then": {
+                "properties": {
+                  "artifact_digest": { "pattern": "^sha256:(?!0{64}$)[0-9a-f]{64}$" }
+                }
+              }
+            }
+          ]
         },
         "release_mutex": {
           "type": "object",
@@ -513,7 +617,10 @@
             "concurrent_overwrite_detected"
           ],
           "properties": {
-            "deployment_target": { "type": "string", "minLength": 3 },
+            "deployment_target": {
+              "type": "string",
+              "enum": ["CLOUD_CONTROL_ANCHOR", "LOCAL_WSL", "CONTROLLED_REMOTE_DEPLOYMENT"]
+            },
             "lock_holder": { "type": "string", "minLength": 3 },
             "single_active_writer": { "type": "boolean", "const": true },
             "lock_timeout_seconds": { "type": "integer", "minimum": 1 },
@@ -629,11 +736,17 @@
             "auto_rollback_claimed"
           ],
           "properties": {
-            "convenience_alias": { "type": "string", "minLength": 2 },
+            "convenience_alias": {
+              "type": "string",
+              "minLength": 2,
+              "not": {
+                "pattern": "^:?([Ll][Aa][Tt][Ee][Ss][Tt]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt])$"
+              }
+            },
             "previous_commit": { "type": "string", "pattern": "^(?!0{40}$)[0-9a-f]{40}$" },
             "previous_image_digest": {
               "type": "string",
-              "pattern": "^(sha256:[0-9a-f]{64}|[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64})$"
+              "pattern": "^(sha256:(?!0{64}$)[0-9a-f]{64}|[A-Za-z0-9._/-]+@sha256:(?!0{64}$)[0-9a-f]{64})$"
             },
             "previous_config_revision": { "type": "string", "minLength": 1 },
             "data_compatibility_conclusion": {
@@ -734,7 +847,23 @@
               "type": "string",
               "enum": ["PASS", "FAIL", "BLOCK", "NOT_RUN", "NOT_VERIFIABLE"]
             },
-            "live_entry_url": { "type": "string", "minLength": 5 },
+            "candidate_entry_url": { "type": "string", "minLength": 5 },
+            "live_entry_url": {
+              "type": "string",
+              "minLength": 8,
+              "pattern": "^https?://[^/\\s]+",
+              "not": {
+                "pattern": "(:(3000|4173|5000|5173|8000|8080)(/|$)|(^|//|[.-])([Nn][Ee][Xx][Tt]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Pp][Rr][Ee][Cc][Hh][Ee][Cc][Kk]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Ss][Hh][Aa][Dd][Oo][Ww]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Pp][Rr][Ee][Vv][Ii][Ee][Ww])([.-]|/|:|$))"
+              }
+            },
+            "entry_kind": {
+              "type": "string",
+              "enum": ["LIVE_PRODUCTION_ENTRY", "CANDIDATE_PRECHECK_ENTRY", "ISOLATED_TEST_ENTRY"]
+            },
+            "environment_tier": {
+              "type": "string",
+              "enum": ["LIVE_PRODUCTION", "CANDIDATE", "PRECHECK", "STAGING", "SHADOW", "SIMULATED"]
+            },
             "is_candidate_port_substituted": { "type": "boolean", "const": false },
             "runtime_identity_verified": { "type": "boolean" },
             "observed_live_commit": {
@@ -767,12 +896,16 @@
                 "required": ["terminal_state"]
               },
               "then": {
+                "required": ["evidence_origin"],
                 "properties": {
+                  "candidate_entry_status": { "const": "PASS" },
                   "live_production_entry_status": { "const": "PASS" },
                   "runtime_identity_verified": { "const": true },
                   "observed_live_commit": { "pattern": "^(?!0{40}$)[0-9a-f]{40}$" },
                   "rollback_triggered": { "const": false },
-                  "evidence_origin": { "const": "LIVE_PRODUCTION" }
+                  "evidence_origin": { "const": "LIVE_PRODUCTION" },
+                  "entry_kind": { "const": "LIVE_PRODUCTION_ENTRY" },
+                  "environment_tier": { "const": "LIVE_PRODUCTION" }
                 }
               }
             },
@@ -796,27 +929,226 @@
                   "post_rollback_business_verified": { "const": true }
                 }
               }
+            },
+            {
+              "if": {
+                "properties": { "terminal_state": { "const": "ACCEPTANCE_INCOMPLETE" } },
+                "required": ["terminal_state"]
+              },
+              "then": {
+                "properties": {
+                  "live_production_entry_status": { "not": { "const": "PASS" } }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": { "terminal_state": { "const": "RUNTIME_IDENTITY_UNVERIFIABLE" } },
+                "required": ["terminal_state"]
+              },
+              "then": {
+                "properties": {
+                  "runtime_identity_verified": { "const": false }
+                }
+              }
             }
           ]
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "release_identity": {
+                "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } },
+                "required": ["deployment_target"]
+              }
+            },
+            "required": ["release_identity"]
+          },
+          "then": {
+            "properties": {
+              "release_mutex": {
+                "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } }
+              },
+              "remote_connection": {
+                "properties": {
+                  "network_plane": { "const": "CONTROLLED_PRIVATE_NETWORK" },
+                  "public_exposure_required": { "const": false },
+                  "host_identity_verified": { "const": true },
+                  "strict_host_key_checking_disabled": { "const": false }
+                }
+              },
+              "online_acceptance": {
+                "properties": {
+                  "live_entry_url": {
+                    "not": {
+                      "pattern": "^https?://(127\\.[0-9]+\\.[0-9]+\\.[0-9]+|0\\.0\\.0\\.0|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|([A-Za-z0-9-]+\\.)*[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|([A-Za-z0-9-]+\\.)*localdomain|host\\.docker\\.internal|\\[::1\\]|\\[::\\])(:|/|$)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "release_mutex": {
+                "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } },
+                "required": ["deployment_target"]
+              }
+            },
+            "required": ["release_mutex"]
+          },
+          "then": {
+            "properties": {
+              "release_identity": {
+                "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "release_identity": {
+                "properties": { "deployment_target": { "const": "LOCAL_WSL" } },
+                "required": ["deployment_target"]
+              }
+            },
+            "required": ["release_identity"]
+          },
+          "then": {
+            "properties": {
+              "release_mutex": {
+                "properties": { "deployment_target": { "const": "LOCAL_WSL" } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "release_identity": {
+                "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } },
+                "required": ["deployment_target"]
+              }
+            },
+            "required": ["release_identity"]
+          },
+          "then": {
+            "properties": {
+              "release_mutex": {
+                "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "online_acceptance": {
+                "properties": { "terminal_state": { "const": "RELEASE_SUCCEEDED" } },
+                "required": ["terminal_state"]
+              }
+            },
+            "required": ["online_acceptance"]
+          },
+          "then": {
+            "properties": {
+              "release_steps": {
+                "items": {
+                  "properties": {
+                    "executed": { "const": true },
+                    "status": { "const": "PASS" },
+                    "exit_code": { "const": 0 }
+                  }
+                }
+              },
+              "cutover_strategy": {
+                "properties": {
+                  "candidate_precheck_passed": { "const": true },
+                  "cutover_executed": { "const": true }
+                }
+              },
+              "rollback_point": {
+                "properties": {
+                  "rollback_point_verified": { "const": true }
+                }
+              },
+              "data_migration_guard": {
+                "properties": {
+                  "auto_progression_blocked": { "const": false }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "$defs": {
     "v330_release_gate": {
-      "description": "Strict v3.3.0 cross-field release verdict gate ensuring rollback or incomplete acceptance never masquerades as release PASS",
+      "description": "Strict v3.3.0 cross-field release verdict gate ensuring rollback or incomplete acceptance never masquerades as release PASS and preventing deployment_target silent downgrade",
       "allOf": [
         { "$ref": "#" },
         {
           "if": {
             "anyOf": [
               { "properties": { "pipeline_status": { "const": "PASS" } }, "required": ["pipeline_status"] },
-              { "properties": { "runtime_acceptance": { "const": true } }, "required": ["runtime_acceptance"] }
+              { "properties": { "runtime_acceptance": { "const": true } }, "required": ["runtime_acceptance"] },
+              { "properties": { "overall_status": { "const": "PASS" } }, "required": ["overall_status"] },
+              { "properties": { "status": { "const": "PASS" } }, "required": ["status"] },
+              { "properties": { "release_succeeded": { "const": true } }, "required": ["release_succeeded"] },
+              { "properties": { "terminal_release_state": { "const": "RELEASE_SUCCEEDED" } }, "required": ["terminal_release_state"] },
+              {
+                "properties": {
+                  "cloud_anchor_release": {
+                    "properties": {
+                      "online_acceptance": {
+                        "properties": { "terminal_state": { "const": "RELEASE_SUCCEEDED" } },
+                        "required": ["terminal_state"]
+                      }
+                    },
+                    "required": ["online_acceptance"]
+                  }
+                },
+                "required": ["cloud_anchor_release"]
+              }
             ]
           },
           "then": {
             "properties": {
+              "pipeline_status": { "const": "PASS" },
               "terminal_release_state": { "const": "RELEASE_SUCCEEDED" },
+              "entry_kind": { "enum": ["LIVE_PRODUCTION_ENTRY", "NON_RUNTIME_ARTIFACT"] },
+              "evidence_origin": { "const": "LIVE_PRODUCTION" },
+              "environment_tier": { "const": "LIVE_PRODUCTION" },
+              "commit_identity": {
+                "properties": { "all_consistent": { "const": true } }
+              },
+              "gates": {
+                "properties": {
+                  "SOURCE": { "properties": { "passed": { "const": true } } },
+                  "DEV_TEST": { "properties": { "passed": { "const": true } } },
+                  "BUILD": { "properties": { "passed": { "const": true } } },
+                  "PACKAGE": { "properties": { "passed": { "const": true } } },
+                  "DEPLOY": { "properties": { "passed": { "const": true } } },
+                  "SMOKE": { "properties": { "passed": { "const": true } } }
+                }
+              },
+              "rollback_contract": {
+                "properties": {
+                  "verified": { "const": true },
+                  "target_tag": {
+                    "minLength": 2,
+                    "not": {
+                      "pattern": "^:?([Ll][Aa][Tt][Ee][Ss][Tt]|[Mm][Aa][Ii][Nn]|[Mm][Aa][Ss][Tt][Ee][Rr]|[Dd][Ee][Vv]|[Dd][Ee][Vv][Ee][Ll][Oo][Pp]|[Ee][Dd][Gg][Ee]|[Nn][Ii][Gg][Hh][Tt][Ll][Yy]|[Cc][Aa][Nn][Aa][Rr][Yy]|[Ss][Tt][Aa][Gg][Ii][Nn][Gg]|[Cc][Aa][Nn][Dd][Ii][Dd][Aa][Tt][Ee]|[Nn][Ee][Xx][Tt]|[Hh][Ee][Aa][Dd]|[Rr][Oo][Ll][Ll][Ii][Nn][Gg]|[Cc][Uu][Rr][Rr][Ee][Nn][Tt])$"
+                    }
+                  }
+                }
+              },
               "cloud_anchor_release": {
                 "properties": {
                   "online_acceptance": {
@@ -835,7 +1167,87 @@
             "required": ["deployment_target"]
           },
           "then": {
-            "required": ["terminal_release_state", "cloud_anchor_release"]
+            "required": ["terminal_release_state", "cloud_anchor_release"],
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } }
+                  },
+                  "release_mutex": {
+                    "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" } },
+                    "required": ["deployment_target"]
+                  }
+                },
+                "required": ["release_identity"]
+              }
+            },
+            "required": ["cloud_anchor_release"]
+          },
+          "then": {
+            "required": ["deployment_target", "terminal_release_state"],
+            "properties": {
+              "deployment_target": { "const": "CLOUD_CONTROL_ANCHOR" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deployment_target": { "const": "LOCAL_WSL" },
+              "cloud_anchor_release": { "type": "object" }
+            },
+            "required": ["deployment_target", "cloud_anchor_release"]
+          },
+          "then": {
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "LOCAL_WSL" } }
+                  },
+                  "release_mutex": {
+                    "properties": { "deployment_target": { "const": "LOCAL_WSL" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" },
+              "cloud_anchor_release": { "type": "object" }
+            },
+            "required": ["deployment_target", "cloud_anchor_release"]
+          },
+          "then": {
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+                  },
+                  "release_mutex": {
+                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+                  }
+                }
+              }
+            }
           }
         }
       ]

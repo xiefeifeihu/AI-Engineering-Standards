@@ -356,6 +356,8 @@ def _is_reparse_point_or_symlink(path: Path) -> bool:
     try:
         if path.is_symlink():
             return True
+        if hasattr(path, "is_junction") and path.is_junction():
+            return True
     except OSError:
         return True
     try:
@@ -369,23 +371,87 @@ def _is_reparse_point_or_symlink(path: Path) -> bool:
     return False
 
 
-def validate_controlled_file_path(
+def _win32_get_long_path_existing(path_str: str) -> str:
+    """Expand Windows 8.3 short names (e.g. RUNNER~1 -> runneradmin) on an existing path via
+    Win32 GetLongPathNameW WITHOUT following symlinks, NTFS junctions, or mount points.
+    """
+    if os.name != "nt" or not path_str:
+        return path_str
+    try:
+        import ctypes
+
+        kernel32 = ctypes.windll.kernel32
+        get_long = kernel32.GetLongPathNameW
+        get_long.argtypes = [ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint]
+        get_long.restype = ctypes.c_uint
+
+        def _query(raw: str) -> str | None:
+            buf_len = max(len(raw) + 256, 1024)
+            buf = ctypes.create_unicode_buffer(buf_len)
+            res = get_long(raw, buf, buf_len)
+            if res > buf_len:
+                buf = ctypes.create_unicode_buffer(res + 1)
+                res = get_long(raw, buf, res + 1)
+            if 0 < res <= len(buf):
+                return buf.value
+            return None
+
+        expanded = _query(path_str)
+        if expanded:
+            return expanded
+        if not path_str.startswith("\\\\?\\") and len(path_str) >= 240:
+            if path_str.startswith("\\\\"):
+                ext_out = _query("\\\\?\\UNC\\" + path_str[2:])
+                if ext_out and ext_out.startswith("\\\\?\\UNC\\"):
+                    return "\\\\" + ext_out[8:]
+            else:
+                ext_out = _query("\\\\?\\" + path_str)
+                if ext_out and ext_out.startswith("\\\\?\\"):
+                    return ext_out[4:]
+    except Exception:
+        pass
+    return path_str
+
+
+def _expand_short_path_no_follow(path_str: str) -> str:
+    """Expand Windows 8.3 short names along the deepest existing prefix of `path_str`
+    without following symlinks or NTFS reparse points, preserving any non-existent trailing segments.
+    """
+    if os.name != "nt" or not path_str:
+        return path_str
+    cur = Path(path_str)
+    tail_parts: list[str] = []
+    while True:
+        cur_str = str(cur)
+        if os.path.lexists(cur_str):
+            expanded_base = Path(_win32_get_long_path_existing(cur_str))
+            for seg in reversed(tail_parts):
+                expanded_base = expanded_base / seg
+            return str(expanded_base)
+        parent = cur.parent
+        if parent == cur:
+            return path_str
+        tail_parts.append(cur.name)
+        cur = parent
+
+
+def validate_controlled_target_path(
     evidence_root: Path,
     file_path: Path,
     *,
     label: str = "CONTROLLED_INPUT",
+    must_exist: bool = True,
 ) -> tuple[bool, Path | None, str | None, str]:
-    """Validate that an explicit filesystem path stays strictly within `evidence_root` (F10).
+    """Validate that a filesystem target stays strictly within `evidence_root` (F10 / D2-F02).
 
-    Blocks:
-      - missing/non-dir/symlink/reparse-point or `.artifacts` `evidence_root`
-      - Windows cross-drive paths (e.g. D:\\... vs C:\\...)
-      - paths outside `evidence_root` (including `..` traversal)
-      - ephemeral `.artifacts` segments
-      - symlinks, Windows NTFS junctions, and reparse points on ANY component under `evidence_root`
-      - missing, non-file, or unreadable targets
-    Returns (ok, resolved_file, rel_posix_path, reason).
+    Separates lexical checks (NUL bytes, cross-drive, drive-relative, raw `..`) from canonical
+    Windows 8.3 short-path expansion and segment-by-segment symlink/junction/reparse-point checks.
+    When `must_exist=False` (e.g. `merge-joint --output`), verifies all existing parent/leaf
+    components for symlinks/reparse points (including dangling symlinks) and validates remaining
+    non-existent segments lexically.
     """
+    if "\x00" in str(evidence_root):
+        return False, None, None, "EVIDENCE_ROOT_NUL_BYTE_FORBIDDEN"
     if not evidence_root.exists() or not evidence_root.is_dir():
         return False, None, None, f"EVIDENCE_ROOT_NOT_FOUND: '{evidence_root}'"
     if _is_reparse_point_or_symlink(evidence_root):
@@ -396,14 +462,42 @@ def validate_controlled_file_path(
     except OSError as exc:
         return False, None, None, f"EVIDENCE_ROOT_RESOLVE_ERROR: {exc}"
 
-    if ".artifacts" in {part.lower() for part in resolved_root.parts}:
+    root_abs_raw = Path(os.path.abspath(str(evidence_root)))
+    root_lex_expanded = Path(_expand_short_path_no_follow(str(root_abs_raw)))
+    if ".artifacts" in {part.lower() for part in resolved_root.parts} or ".artifacts" in {
+        part.lower() for part in root_lex_expanded.parts
+    }:
         return False, None, None, "EVIDENCE_ROOT_EPHEMERAL_ARTIFACTS_FORBIDDEN"
 
     raw_str = str(file_path)
     if "\x00" in raw_str:
         return False, None, None, f"{label}_NUL_BYTE_FORBIDDEN"
+    if not raw_str or not raw_str.strip():
+        return False, None, None, f"{label}_EMPTY_RELATIVE_PATH"
 
-    # Compute lexical absolute path WITHOUT following symlinks/junctions so we detect links along every segment.
+    raw_tokens = [tok for tok in re.split(r"[\\/]+", raw_str) if tok]
+    has_raw_dotdot = ".." in raw_tokens
+
+    if (raw_str.startswith("\\\\") or raw_str.startswith("//")) and not str(resolved_root).startswith("\\\\"):
+        return (
+            False,
+            None,
+            None,
+            f"{label}_OUTSIDE_EVIDENCE_ROOT: '{file_path}' escapes controlled evidence root '{resolved_root}'",
+        )
+
+    if file_path.drive:
+        if resolved_root.drive and file_path.drive.lower() != resolved_root.drive.lower():
+            return (
+                False,
+                None,
+                None,
+                f"{label}_CROSS_DRIVE_FORBIDDEN: '{file_path}' (drive {file_path.drive}) != evidence_root (drive {resolved_root.drive})",
+            )
+        if not file_path.is_absolute():
+            return False, None, None, f"{label}_DRIVE_RELATIVE_FORBIDDEN: '{file_path}'"
+
+    # Compute lexical absolute path WITHOUT following symlinks/junctions
     if file_path.is_absolute():
         abs_candidate = Path(os.path.abspath(raw_str))
     else:
@@ -418,13 +512,63 @@ def validate_controlled_file_path(
                 f"{label}_CROSS_DRIVE_FORBIDDEN: '{file_path}' (drive {abs_candidate.drive}) != evidence_root (drive {resolved_root.drive})",
             )
 
-    # Check lexical containment against resolved_root (case-folded on Windows via normcase)
-    root_norm = os.path.normcase(str(resolved_root))
-    cand_norm = os.path.normcase(str(abs_candidate))
-    if cand_norm == root_norm:
+    # Expand Windows 8.3 short names (RUNNER~1 -> runneradmin) without following symlinks/junctions
+    cand_expanded = Path(_expand_short_path_no_follow(str(abs_candidate)))
+
+    allowed_roots: list[Path] = [resolved_root]
+    if os.path.normcase(str(root_lex_expanded)) != os.path.normcase(str(resolved_root)):
+        allowed_roots.append(root_lex_expanded)
+
+    cand_trimmed_norm = os.path.normcase(str(cand_expanded).rstrip("\\/"))
+    cand_full_str = str(cand_expanded)
+    cand_full_norm = os.path.normcase(cand_full_str)
+    matched_rel_str: str | None = None
+    equals_root = False
+
+    for base_root in allowed_roots:
+        base_trimmed = str(base_root).rstrip("\\/")
+        base_norm = os.path.normcase(base_trimmed)
+        if cand_trimmed_norm == base_norm:
+            equals_root = True
+            break
+        prefix_norm = base_norm + os.sep
+        if cand_full_norm.startswith(prefix_norm):
+            matched_rel_str = cand_full_str[len(prefix_norm) :]
+            break
+
+    # Defense-in-depth fallback: directory-identity check (os.path.samefile) rejecting any unshared reparse ancestor
+    if matched_rel_str is None and not equals_root:
+        shared_root_ancestors = {
+            os.path.normcase(str(p)) for p in [root_abs_raw, *root_abs_raw.parents, resolved_root, *resolved_root.parents]
+        }
+        for anc in [cand_expanded, *cand_expanded.parents]:
+            anc_str = str(anc)
+            if not os.path.lexists(anc_str):
+                continue
+            if _is_reparse_point_or_symlink(anc):
+                break
+            if any(
+                os.path.normcase(str(p)) not in shared_root_ancestors and _is_reparse_point_or_symlink(p)
+                for p in anc.parents
+                if os.path.lexists(str(p))
+            ):
+                break
+            try:
+                if os.path.samefile(anc_str, str(resolved_root)):
+                    if anc == cand_expanded:
+                        equals_root = True
+                    else:
+                        matched_rel_str = str(cand_expanded.relative_to(anc))
+                    break
+            except OSError:
+                continue
+
+    if equals_root:
+        if has_raw_dotdot:
+            return False, None, None, f"{label}_TRAVERSAL_FORBIDDEN: '{file_path}'"
         return False, None, None, f"{label}_EQUALS_EVIDENCE_ROOT: '{file_path}'"
-    prefix = root_norm if root_norm.endswith(os.sep) else root_norm + os.sep
-    if not cand_norm.startswith(prefix):
+
+    if matched_rel_str is None:
         return (
             False,
             None,
@@ -432,49 +576,85 @@ def validate_controlled_file_path(
             f"{label}_OUTSIDE_EVIDENCE_ROOT: '{file_path}' escapes controlled evidence root '{resolved_root}'",
         )
 
-    rel_str = str(abs_candidate)[len(prefix) :]
-    rel_parts = [p for p in Path(rel_str).parts if p not in ("", ".")]
+    # Block intra-root raw `..` traversal (prevents `evil_junction/../real` lexical collapse)
+    if has_raw_dotdot:
+        return False, None, None, f"{label}_TRAVERSAL_FORBIDDEN: '{file_path}'"
+
+    rel_parts = [p for p in Path(matched_rel_str).parts if p not in ("", ".")]
     if not rel_parts:
         return False, None, None, f"{label}_EMPTY_RELATIVE_PATH"
 
     cursor = resolved_root
+    missing_started = False
+    deepest_existing = resolved_root
     for seg in rel_parts:
         if seg == "..":
             return False, None, None, f"{label}_TRAVERSAL_FORBIDDEN: '{file_path}'"
         if seg.lower() == ".artifacts":
             return False, None, None, f"{label}_EPHEMERAL_ARTIFACTS_FORBIDDEN: '{file_path}'"
         cursor = cursor / seg
+        if missing_started:
+            continue
         if cursor.is_symlink():
             return False, None, None, f"{label}_SYMLINK_FORBIDDEN: '{file_path}'"
         try:
             st_l = os.lstat(cursor)
-            if hasattr(st_l, "st_file_attributes") and (st_l.st_file_attributes & 0x0400):
+            if (hasattr(cursor, "is_junction") and cursor.is_junction()) or (
+                hasattr(st_l, "st_file_attributes") and (st_l.st_file_attributes & 0x0400)
+            ):
                 return False, None, None, f"{label}_REPARSE_POINT_FORBIDDEN: '{file_path}'"
+            deepest_existing = cursor
         except FileNotFoundError:
-            return False, None, None, f"{label}_NOT_FOUND: '{file_path}'"
+            if must_exist:
+                return False, None, None, f"{label}_NOT_FOUND: '{file_path}'"
+            missing_started = True
+            continue
         except OSError as exc:
             return False, None, None, f"{label}_STAT_ERROR: {exc}"
 
     try:
-        resolved_file = cursor.resolve(strict=True)
+        resolved_existing = deepest_existing.resolve(strict=True)
+        resolved_existing.relative_to(resolved_root)
+    except ValueError:
+        return False, None, None, f"{label}_ROOT_ESCAPE: '{file_path}'"
     except OSError as exc:
         return False, None, None, f"{label}_RESOLVE_ERROR: {exc}"
 
-    try:
-        rel_resolved = resolved_file.relative_to(resolved_root)
-    except ValueError:
-        return False, None, None, f"{label}_ROOT_ESCAPE: '{file_path}'"
+    if missing_started:
+        target_uncreated = resolved_root.joinpath(*rel_parts)
+        rel_uncreated = target_uncreated.relative_to(resolved_root)
+        if any(part.lower() == ".artifacts" for part in rel_uncreated.parts):
+            return False, None, None, f"{label}_EPHEMERAL_ARTIFACTS_FORBIDDEN: '{file_path}'"
+        return True, target_uncreated, rel_uncreated.as_posix(), "OK"
 
-    if not resolved_file.is_file():
-        return False, None, None, f"{label}_NOT_A_FILE: '{file_path}'"
+    resolved_file = resolved_existing
+    rel_resolved = resolved_file.relative_to(resolved_root)
+    if any(part.lower() == ".artifacts" for part in rel_resolved.parts):
+        return False, None, None, f"{label}_EPHEMERAL_ARTIFACTS_FORBIDDEN: '{file_path}'"
 
-    try:
-        with resolved_file.open("rb") as f:
-            f.read(1)
-    except OSError as exc:
-        return False, None, None, f"{label}_UNREADABLE: {exc}"
+    if must_exist:
+        if not resolved_file.is_file():
+            return False, None, None, f"{label}_NOT_A_FILE: '{file_path}'"
+        try:
+            with resolved_file.open("rb") as f:
+                f.read(1)
+        except OSError as exc:
+            return False, None, None, f"{label}_UNREADABLE: {exc}"
+    else:
+        if resolved_file.is_dir():
+            return False, None, None, f"{label}_NOT_A_FILE: '{file_path}'"
 
     return True, resolved_file, rel_resolved.as_posix(), "OK"
+
+
+def validate_controlled_file_path(
+    evidence_root: Path,
+    file_path: Path,
+    *,
+    label: str = "CONTROLLED_INPUT",
+) -> tuple[bool, Path | None, str | None, str]:
+    """Validate that an existing readable file stays strictly within `evidence_root` (F10)."""
+    return validate_controlled_target_path(evidence_root, file_path, label=label, must_exist=True)
 
 
 def resolve_controlled_evidence_path(
@@ -3130,14 +3310,18 @@ def _validate_tool_config_path(path: Path, *, label: str, forbid_artifacts: bool
 
 
 def _resolve_cli_controlled_path(evidence_root: Path, raw_path: Path) -> Path:
-    """Resolve CLI path: keep absolute paths as-is; map relative paths under evidence_root when not found at CWD."""
-    if raw_path.is_absolute():
+    """Resolve CLI path: keep absolute/drive paths as-is; preserve raw `..` without lexical collapse;
+    map clean relative paths under evidence_root unless they exist only at CWD outside evidence_root."""
+    if raw_path.is_absolute() or raw_path.drive:
         return raw_path
-    # If caller passed an evidence-root-relative path (e.g. `prod-2026.../orig.json`), resolve under evidence_root.
-    if not raw_path.exists() and (evidence_root / raw_path).exists():
+    raw_str = str(raw_path)
+    if ".." in re.split(r"[\\/]+", raw_str):
+        return Path(os.getcwd()) / raw_path
+    if os.path.lexists(str(evidence_root / raw_path)):
         return evidence_root / raw_path
-    # Preserve `..` or CWD-relative paths so validate_controlled_file_path catches any escape!
-    return Path(os.path.abspath(str(raw_path)))
+    if os.path.lexists(raw_str):
+        return Path(os.getcwd()) / raw_path
+    return evidence_root / raw_path
 
 
 def _run_merge_joint_cli(argv: list[str]) -> int:
@@ -3233,38 +3417,17 @@ def _run_merge_joint_cli(argv: list[str]) -> int:
 
     # Validate output path stays strictly inside evidence_root, no symlink/reparse/`.artifacts`, and never overwrites a source
     out_raw = args.output
-    out_abs = (
-        Path(os.path.abspath(str(out_raw)))
-        if out_raw.is_absolute()
-        else Path(os.path.abspath(str(resolved_root / out_raw)))
+    ok_out, cursor, out_rel_posix, out_reason = validate_controlled_target_path(
+        ev_root, out_raw, label="MERGE_OUTPUT", must_exist=False
     )
-    if out_abs.drive and resolved_root.drive and out_abs.drive.lower() != resolved_root.drive.lower():
-        msg = f"MERGE_OUTPUT_CROSS_DRIVE_FORBIDDEN: '{out_raw}'"
-        print(json.dumps({"status": "FAIL", "error": msg}, indent=2) if args.json else f"ERROR: {msg}")
+    if not ok_out or cursor is None or not out_rel_posix:
+        print(json.dumps({"status": "FAIL", "error": out_reason}, indent=2) if args.json else f"ERROR: {out_reason}")
         return 1
-    root_norm = os.path.normcase(str(resolved_root))
-    out_norm = os.path.normcase(str(out_abs))
-    prefix = root_norm if root_norm.endswith(os.sep) else root_norm + os.sep
-    if not out_norm.startswith(prefix):
-        msg = f"MERGE_OUTPUT_OUTSIDE_EVIDENCE_ROOT: '{out_raw}'"
-        print(json.dumps({"status": "FAIL", "error": msg}, indent=2) if args.json else f"ERROR: {msg}")
-        return 1
-    rel_out_parts = [p for p in Path(str(out_abs)[len(prefix) :]).parts if p not in ("", ".")]
-    if not rel_out_parts or any(p == ".." or p.lower() == ".artifacts" for p in rel_out_parts):
-        msg = f"MERGE_OUTPUT_PATH_FORBIDDEN: '{out_raw}'"
-        print(json.dumps({"status": "FAIL", "error": msg}, indent=2) if args.json else f"ERROR: {msg}")
-        return 1
-    cursor = resolved_root
-    for seg in rel_out_parts:
-        cursor = cursor / seg
-        if cursor.exists() and _is_reparse_point_or_symlink(cursor):
-            msg = f"MERGE_OUTPUT_SYMLINK_OR_REPARSE_FORBIDDEN: '{out_raw}'"
-            print(json.dumps({"status": "FAIL", "error": msg}, indent=2) if args.json else f"ERROR: {msg}")
-            return 1
-    if cursor.exists() and cursor.resolve(strict=True) in resolved_sources:
+    if os.path.lexists(str(cursor)) and cursor.resolve(strict=True) in resolved_sources:
         msg = f"MERGE_OUTPUT_CANNOT_OVERWRITE_SOURCE: '{out_raw}'"
         print(json.dumps({"status": "FAIL", "error": msg}, indent=2) if args.json else f"ERROR: {msg}")
         return 1
+    rel_out_parts = out_rel_posix.split("/")
 
     try:
         joint_doc = merge_cross_repo_decoupling_evidence(

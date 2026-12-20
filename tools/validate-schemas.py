@@ -1830,6 +1830,14 @@ def test_samples():
     sample_rel_eng_v330["release_profile"] = "PERSONAL_LOCAL"
     sample_rel_eng_v330["deployment_target"] = "CLOUD_CONTROL_ANCHOR"
     sample_rel_eng_v330["terminal_release_state"] = "RELEASE_SUCCEEDED"
+    sample_rel_eng_v330["commit_identity"] = {
+        "LOCAL_HEAD": sha_target,
+        "REMOTE_HEAD": sha_target,
+        "TAG_COMMIT": sha_target,
+        "BUILD_COMMIT": sha_target,
+        "LIVE_COMMIT": sha_target,
+        "all_consistent": True,
+    }
     sample_rel_eng_v330["cloud_anchor_release"] = {
         "release_steps": [
             {"step": s, "executed": True, "status": "PASS", "exit_code": 0, "command": f"run-{s}", "log_ref": f"logs/{s}.log"}
@@ -1932,6 +1940,28 @@ def test_samples():
         raise AssertionError("Failed negative test: bare :latest artifact_digest was accepted!")
     except jsonschema.ValidationError:
         pass
+
+    # D2-F04 Schema negatives: public_exposure_required=True, network_plane=LOCAL_LOOPBACK_OR_WSL,
+    # silent deployment_target downgrade, floating tags (:main/:edge/:dev/:latest), and candidate live_entry_url
+    for bad_label, mut in (
+        ("public_exposure_true", lambda d: d["cloud_anchor_release"]["remote_connection"].update(public_exposure_required=True)),
+        ("local_network_plane_on_cloud", lambda d: d["cloud_anchor_release"]["remote_connection"].update(network_plane="LOCAL_LOOPBACK_OR_WSL")),
+        ("target_downgrade_nested", lambda d: (
+            d["cloud_anchor_release"]["release_identity"].update(deployment_target="LOCAL_WSL"),
+            d["cloud_anchor_release"]["release_mutex"].update(deployment_target="LOCAL_WSL"),
+        )),
+        ("target_downgrade_outer", lambda d: d.update(deployment_target="LOCAL_WSL")),
+        ("floating_main_version", lambda d: d["cloud_anchor_release"]["release_identity"].update(candidate_running_version="ai-hub:main")),
+        ("floating_latest_rollback_alias", lambda d: d["cloud_anchor_release"]["rollback_point"].update(convenience_alias=":latest")),
+        ("all_zero_artifact_digest", lambda d: d["cloud_anchor_release"]["release_identity"].update(artifact_digest="sha256:" + "0" * 64)),
+        ("loopback_live_entry_on_cloud", lambda d: d["cloud_anchor_release"]["online_acceptance"].update(live_entry_url="http://127.0.0.1:8000/health")),
+        ("staging_live_entry_on_cloud", lambda d: d["cloud_anchor_release"]["online_acceptance"].update(live_entry_url="https://staging.hub.in.private/health")),
+        ("failed_step_with_release_succeeded", lambda d: d["cloud_anchor_release"]["release_steps"][3].update(status="FAIL", exit_code=1)),
+    ):
+        bad_doc = json.loads(json.dumps(sample_rel_eng_v330))
+        mut(bad_doc)
+        if rel_eng_v330_gate.is_valid(bad_doc):
+            raise AssertionError(f"Failed D2-F04 negative schema test: {bad_label} was accepted!")
 
     runtime_acc_v330_validator = jsonschema.validators.validator_for(runtime_acc_schema)(runtime_acc_schema)
     runtime_acc_v330_gate = runtime_acc_v330_validator.evolve(schema={"$ref": "#/$defs/v330_runtime_acceptance_gate"})

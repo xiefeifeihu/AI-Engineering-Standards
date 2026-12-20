@@ -2400,56 +2400,263 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         self.assertTrue(result.get("offline_verified_lock"))
 
     def test_c2c_self_repo_prior_tag_ci_failure_does_not_deadlock_while_consumer_still_blocks(self) -> None:
-        """Self-repo verify_project_lock recovers to NOT_VERIFIABLE (offline_verified_lock=True) when a
-        prior official tag failed main CI, while downstream consumers MUST still BLOCK with MAIN_CI_FAILED
-        and self-repo MUST still BLOCK on remote tag drift."""
-        with patch(
-            "tools.standards_sync.core.check_remote_main_ci",
-            return_value=("FAIL", 50013482281, "Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'"),
-        ):
-            # 1. Self-repo avoids circular main CI deadlock when local+remote lock/tags match
-            self_res = verify_project_lock(
-                project_root=ROOT,
-                standards_root=ROOT,
-                remote_url=str(ROOT),
-            )
-            self.assertEqual(self_res["status"], "NOT_VERIFIABLE", self_res)
-            self.assertEqual(self_res["remote_latest_status"], "NOT_VERIFIABLE")
-            self.assertTrue(self_res.get("offline_verified_lock"))
-            self.assertTrue(self_res.get("self_ci_deadlock_bypass"))
-            self.assertEqual(self_res.get("prior_tag_ci_status"), "FAIL")
-            self.assertEqual(self_res.get("errors"), [])
+        """Self-repo verify_project_lock recovers to NOT_VERIFIABLE (offline_verified_lock=True,
+        self_ci_deadlock_bypass=True) when a prior official tag failed main CI—including when checked
+        out on a feature branch without local refs/heads/main (only origin/main) or on detached HEAD—
+        while downstream consumers MUST still BLOCK with MAIN_CI_FAILED, remote tag drift MUST still
+        BLOCK, missing remote main MUST stay NOT_VERIFIABLE without fake bypass, and network
+        unavailability MUST NOT fabricate self_ci_deadlock_bypass."""
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_root = Path(tmp)
+            canonical_url = "https://github.com/xiefeifeihu/AI-Engineering-Standards.git"
 
-            # 2. Downstream consumer repo MUST STILL BLOCK strictly on MAIN_CI_FAILED
-            with tempfile.TemporaryDirectory() as tmp:
-                dst = Path(tmp)
-                _copy_minimal_valid_project(dst)
-                # Copy real lock + manifest referencing canonical locked tag so local checks pass
-                shutil.copy2(ROOT / "standards.lock.json", dst / "standards.lock.json")
-                shutil.copy2(ROOT / "engineering-manifest.yaml", dst / "engineering-manifest.yaml")
-                manifest_txt = (dst / "engineering-manifest.yaml").read_text(encoding="utf-8")
-                manifest_txt = manifest_txt.replace(
-                    'repository: "xiefeifeihu/AI-Engineering-Standards"',
-                    'repository: "xiefeifeihu/AI-KB"',
+            # 1. Synthetic official bare remote explicitly providing refs/heads/main and annotated tag v3.2.2
+            bare_remote = tmp_root / "official-origin.git"
+            subprocess.run(["git", "init", "--bare", str(bare_remote)], capture_output=True, check=True)
+            subprocess.run(
+                ["git", "-C", str(bare_remote), "remote", "add", "origin", canonical_url],
+                capture_output=True,
+                check=True,
+            )
+
+            # 2. Isolated self-Standards repo fixture (never touches real ROOT main or released tags)
+            self_repo = tmp_root / "standards_self"
+            (self_repo / "standards").mkdir(parents=True)
+            (self_repo / "standards" / "README.md").write_text("# Synthetic Standards\n", encoding="utf-8")
+            (self_repo / "tools" / "standards_sync").mkdir(parents=True)
+            shutil.copy2(
+                ROOT / "tools" / "standards_sync" / "core.py",
+                self_repo / "tools" / "standards_sync" / "core.py",
+            )
+            (self_repo / "schemas").mkdir(parents=True)
+            shutil.copy2(
+                ROOT / "schemas" / "standards-lock.schema.json",
+                self_repo / "schemas" / "standards-lock.schema.json",
+            )
+            shutil.copy2(
+                ROOT / "schemas" / "engineering-manifest.schema.json",
+                self_repo / "schemas" / "engineering-manifest.schema.json",
+            )
+            (self_repo / "VERSION").write_text("3.2.2\n", encoding="utf-8")
+
+            subprocess.run(["git", "init", str(self_repo)], capture_output=True, check=True)
+            subprocess.run(["git", "-C", str(self_repo), "checkout", "-B", "main"], capture_output=True, check=True)
+            subprocess.run(
+                ["git", "-C", str(self_repo), "config", "user.email", "test@standards.local"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(self_repo), "config", "user.name", "Standards Test"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(self_repo), "remote", "add", "origin", str(bare_remote)],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(["git", "-C", str(self_repo), "add", "."], capture_output=True, check=True)
+            subprocess.run(
+                ["git", "-C", str(self_repo), "commit", "-m", "Release v3.2.2"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                ["git", "-C", str(self_repo), "tag", "-a", "v3.2.2", "-m", "Standards v3.2.2"],
+                capture_output=True,
+                check=True,
+            )
+
+            tag_obj_sha = subprocess.run(
+                ["git", "-C", str(self_repo), "rev-parse", "refs/tags/v3.2.2"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            ).stdout.strip()
+            peeled_commit = subprocess.run(
+                ["git", "-C", str(self_repo), "rev-parse", "refs/tags/v3.2.2^{commit}"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=True,
+            ).stdout.strip()
+            self.assertNotEqual(tag_obj_sha, peeled_commit)
+
+            lock_obj = {
+                "schema_version": "1.0.0",
+                "repository": "xiefeifeihu/AI-Engineering-Standards",
+                "version": "3.2.2",
+                "tag": "v3.2.2",
+                "tag_object_sha": tag_obj_sha,
+                "peeled_commit": peeled_commit,
+                "locked_at": "2026-12-17T13:41:08Z",
+                "lock_reason": "Synthetic v3.2.2 official lock fixture",
+                "approval_evidence_ref": "docs/release-evidence/v3.2.2.json",
+                "ci_run_id": "50064246139",
+                "ci_verification_status": "PASS",
+                "previous_locks": [],
+            }
+            (self_repo / "standards.lock.json").write_text(json.dumps(lock_obj, indent=2), encoding="utf-8")
+
+            self_manifest = yaml.safe_load((ROOT / "engineering-manifest.yaml").read_text(encoding="utf-8"))
+            self_manifest["standards"]["version"] = "3.2.2"
+            self_manifest["standards"]["tag"] = "v3.2.2"
+            self_manifest["standards"]["tag_object_sha"] = tag_obj_sha
+            self_manifest["standards"]["peeled_commit"] = peeled_commit
+            (self_repo / "engineering-manifest.yaml").write_text(
+                yaml.safe_dump(self_manifest, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+
+            subprocess.run(["git", "-C", str(self_repo), "add", "."], capture_output=True, check=True)
+            subprocess.run(
+                ["git", "-C", str(self_repo), "commit", "-m", "Lock v3.2.2"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(
+                [
+                    "git",
+                    "-C",
+                    str(self_repo),
+                    "push",
+                    "origin",
+                    "refs/heads/main:refs/heads/main",
+                    "refs/tags/v3.2.2:refs/tags/v3.2.2",
+                ],
+                capture_output=True,
+                check=True,
+            )
+
+            # Simulate GitHub Actions feature-branch checkout where local refs/heads/main is absent (only origin/main exists)
+            subprocess.run(
+                ["git", "-C", str(self_repo), "checkout", "-b", "feat/std-033-v330-consolidated-candidate"],
+                capture_output=True,
+                check=True,
+            )
+            subprocess.run(["git", "-C", str(self_repo), "branch", "-D", "main"], capture_output=True, check=True)
+
+            # 3. Isolated downstream consumer repo locked to the exact same v3.2.2 quad
+            cons_repo = tmp_root / "consumer_aikb"
+            cons_repo.mkdir(parents=True)
+            (cons_repo / "standards.lock.json").write_text(json.dumps(lock_obj, indent=2), encoding="utf-8")
+            cons_manifest = json.loads(json.dumps(self_manifest))
+            cons_manifest["project"]["id"] = "ai-kb"
+            cons_manifest["project"]["name"] = "AI-KB"
+            cons_manifest["project"]["repository"] = "xiefeifeihu/AI-KB"
+            (cons_repo / "engineering-manifest.yaml").write_text(
+                yaml.safe_dump(cons_manifest, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
+            )
+
+            with patch(
+                "tools.standards_sync.core.check_remote_main_ci",
+                return_value=(
+                    "FAIL",
+                    50013482281,
+                    "Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'",
+                ),
+            ):
+                # (a1) Self-repo on feature branch without local refs/heads/main (only origin/main) avoids circular CI deadlock
+                self_res = verify_project_lock(
+                    project_root=self_repo,
+                    standards_root=self_repo,
+                    remote_url=str(bare_remote),
                 )
-                # Restore standards.repository back to canonical
-                manifest_txt = manifest_txt.replace(
-                    'standards:\n  repository: "xiefeifeihu/AI-KB"',
-                    'standards:\n  repository: "xiefeifeihu/AI-Engineering-Standards"',
+                self.assertEqual(self_res["status"], "NOT_VERIFIABLE", self_res)
+                self.assertEqual(self_res["remote_latest_status"], "NOT_VERIFIABLE")
+                self.assertTrue(self_res.get("offline_verified_lock"))
+                self.assertTrue(self_res.get("self_ci_deadlock_bypass"))
+                self.assertEqual(self_res.get("prior_tag_ci_status"), "FAIL")
+                self.assertEqual(self_res.get("prior_tag_ci_run_id"), 50013482281)
+                self.assertEqual(self_res.get("errors"), [])
+
+                # (a2) Self-repo on detached HEAD with zero local branch refs (only origin/main) also avoids circular CI deadlock
+                subprocess.run(
+                    ["git", "-C", str(self_repo), "checkout", "--detach", "HEAD"],
+                    capture_output=True,
+                    check=True,
                 )
-                (dst / "engineering-manifest.yaml").write_text(manifest_txt, encoding="utf-8")
+                subprocess.run(
+                    ["git", "-C", str(self_repo), "branch", "-D", "feat/std-033-v330-consolidated-candidate"],
+                    capture_output=True,
+                    check=True,
+                )
+                detached_res = verify_project_lock(
+                    project_root=self_repo,
+                    standards_root=self_repo,
+                    remote_url=str(bare_remote),
+                )
+                self.assertEqual(detached_res["status"], "NOT_VERIFIABLE", detached_res)
+                self.assertEqual(detached_res["remote_latest_status"], "NOT_VERIFIABLE")
+                self.assertTrue(detached_res.get("offline_verified_lock"))
+                self.assertTrue(detached_res.get("self_ci_deadlock_bypass"))
+                self.assertEqual(detached_res.get("prior_tag_ci_status"), "FAIL")
+                self.assertEqual(detached_res.get("errors"), [])
+
+                # (b) Downstream consumer repo MUST STILL BLOCK strictly on MAIN_CI_FAILED
                 cons_res = verify_project_lock(
-                    project_root=dst,
-                    standards_root=ROOT,
-                    remote_url=str(ROOT),
+                    project_root=cons_repo,
+                    standards_root=self_repo,
+                    remote_url=str(bare_remote),
                 )
                 self.assertEqual(cons_res["status"], "BLOCK", cons_res)
+                self.assertFalse(cons_res.get("self_ci_deadlock_bypass"))
                 self.assertTrue(
                     any("MAIN_CI_FAILED" in e for e in cons_res.get("errors", [])),
                     f"Consumer must still block with MAIN_CI_FAILED, got: {cons_res}",
                 )
 
-            # 3. Self-repo MUST STILL BLOCK if remote tag refs drift from locked quad
+                # (c) Remote missing refs/heads/main MUST stay NOT_VERIFIABLE (REMOTE_MAIN_NOT_FOUND) without fake bypass
+                no_main_remote = tmp_root / "no-main-origin.git"
+                subprocess.run(["git", "init", "--bare", str(no_main_remote)], capture_output=True, check=True)
+                subprocess.run(
+                    ["git", "-C", str(no_main_remote), "remote", "add", "origin", canonical_url],
+                    capture_output=True,
+                    check=True,
+                )
+                subprocess.run(
+                    [
+                        "git",
+                        "-C",
+                        str(self_repo),
+                        "push",
+                        str(no_main_remote),
+                        "HEAD:refs/heads/feat/no-main",
+                        "refs/tags/v3.2.2:refs/tags/v3.2.2",
+                    ],
+                    capture_output=True,
+                    check=True,
+                )
+                disc_no_main = discover_latest_official_tag(
+                    standards_root=self_repo,
+                    remote_url=str(no_main_remote),
+                )
+                self.assertEqual(disc_no_main["status"], "NOT_VERIFIABLE", disc_no_main)
+                self.assertIn("REMOTE_MAIN_NOT_FOUND", str(disc_no_main.get("reason", "")))
+                no_main_lock_res = verify_project_lock(
+                    project_root=self_repo,
+                    standards_root=self_repo,
+                    remote_url=str(no_main_remote),
+                )
+                self.assertEqual(no_main_lock_res["status"], "NOT_VERIFIABLE", no_main_lock_res)
+                self.assertTrue(no_main_lock_res.get("offline_verified_lock"))
+                self.assertIsNone(no_main_lock_res.get("self_ci_deadlock_bypass"))
+
+                # (d) Network unavailable MUST NOT fabricate self_ci_deadlock_bypass
+                offline_res = verify_project_lock(
+                    project_root=self_repo,
+                    standards_root=self_repo,
+                    remote_url=str(bare_remote),
+                    simulate_offline=True,
+                )
+                self.assertEqual(offline_res["status"], "NOT_VERIFIABLE", offline_res)
+                self.assertTrue(offline_res.get("offline_verified_lock"))
+                self.assertIsNone(offline_res.get("self_ci_deadlock_bypass"))
+
+            # (e) Self-repo MUST STILL BLOCK if remote tag refs drift from locked quad
             with patch(
                 "tools.standards_sync.core.discover_latest_official_tag",
                 return_value={
@@ -2457,15 +2664,15 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
                     "ci_run_id": 50013482281,
                     "reason": "MAIN_CI_FAILED: Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'",
                     "tag_refs": {
-                        f"refs/tags/{json.loads((ROOT / 'standards.lock.json').read_text(encoding='utf-8'))['tag']}": "0" * 40,
-                        f"refs/tags/{json.loads((ROOT / 'standards.lock.json').read_text(encoding='utf-8'))['tag']}^{{}}": "1" * 40,
+                        "refs/tags/v3.2.2": "0" * 40,
+                        "refs/tags/v3.2.2^{}": "1" * 40,
                     },
                 },
             ):
                 drift_res = verify_project_lock(
-                    project_root=ROOT,
-                    standards_root=ROOT,
-                    remote_url=str(ROOT),
+                    project_root=self_repo,
+                    standards_root=self_repo,
+                    remote_url=str(bare_remote),
                 )
                 self.assertEqual(drift_res["status"], "BLOCK", drift_res)
                 self.assertTrue(
