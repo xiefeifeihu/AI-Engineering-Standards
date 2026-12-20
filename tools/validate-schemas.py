@@ -230,6 +230,84 @@ def test_samples():
     except jsonschema.ValidationError:
         pass
 
+    # v3.3.0 distributed cloud anchor + stateless worker + decimal 500MB hotspot guard sample
+    sample_manifest_v330_cloud_anchor = {
+        "schema_version": "2.0.0",
+        "project": {
+            "id": "distributed-personal-platform",
+            "name": "Distributed Personal Platform",
+            "purpose": "Testing orthogonal PERSONAL_LOCAL + CLOUD_CONTROL_ANCHOR + STATELESS_WORKER + 500000000 decimal hotspot guard",
+            "deployment_kind": "NON_RUNTIME_ARTIFACT",
+            "release_profile": "PERSONAL_LOCAL",
+            "deployment_target": "CLOUD_CONTROL_ANCHOR",
+            "hotspot_traffic_guard": {
+                "enabled": True,
+                "daily_cap_bytes": 500000000,
+                "warn_80pct_bytes": 400000000,
+                "veto_overrides_ssid": True,
+                "accounting_timezone": "UTC+08:00",
+                "fail_closed_on_missing_telemetry": True
+            },
+            "backup_recovery_policy": {
+                "min_total_copies": 3,
+                "min_fault_domains": 2,
+                "min_offsite_copies": 1,
+                "public_key_encryption_required": True,
+                "private_key_colocated_with_backup": False,
+                "cloud_resident_decryption_private_key_allowed": False,
+                "isolated_restore_verification_required": True,
+                "obeys_hotspot_traffic_guard": True
+            }
+        },
+        "services": [
+            {
+                "id": "hub-control-anchor",
+                "name": "Hub Cloud Control Anchor",
+                "purpose": "24x7 private mesh control plane",
+                "category": "project_app",
+                "exposure": "private_mesh",
+                "deployment_target": "CLOUD_CONTROL_ANCHOR",
+                "compute_role": "CONTROL_PLANE",
+                "lifecycle_policy": "ALWAYS_ON",
+                "desired_state": "RUNNING",
+                "endpoints": {
+                    "private_mesh": "https://hub.example.internal"
+                }
+            },
+            {
+                "id": "mobile-gpu-worker",
+                "name": "Stateless Mobile GPU Worker",
+                "purpose": "On-demand Ollama GPU inference worker with 500MB/day decimal hotspot guard",
+                "category": "shared_ai_resource",
+                "exposure": "none",
+                "deployment_target": "LOCAL_WSL",
+                "compute_role": "STATELESS_WORKER",
+                "network_cost_mode": "METERED_HOTSPOT",
+                "lifecycle_policy": "ON_DEMAND",
+                "desired_state": "RUNNING"
+            },
+            {
+                "id": "cpa-local",
+                "name": "Retired Dual-PC Local CPA",
+                "purpose": "Retired in current default topology in favor of 7x24 Cloud CPA",
+                "category": "shared_ai_resource",
+                "exposure": "loopback",
+                "lifecycle_policy": "MANUAL",
+                "desired_state": "RETIRED"
+            }
+        ]
+    }
+    jsonschema.validate(instance=sample_manifest_v330_cloud_anchor, schema=manifest_schema)
+
+    # Negative test: binary 524288000 MiB cap MUST fail decimal 500000000 schema invariant
+    bad_mib_manifest = json.loads(json.dumps(sample_manifest_v330_cloud_anchor))
+    bad_mib_manifest["project"]["hotspot_traffic_guard"]["daily_cap_bytes"] = 524288000
+    try:
+        jsonschema.validate(instance=bad_mib_manifest, schema=manifest_schema)
+        raise AssertionError("Failed negative test: legacy 524288000 MiB hotspot cap was accepted instead of decimal 500000000!")
+    except jsonschema.ValidationError:
+        pass
+
     # 3. Test Feedback Payload Samples (STD-010 v1.3.0)
     # 3.1 Legacy v1.2 payload (Backward compatibility)
     sample_feedback_legacy = {

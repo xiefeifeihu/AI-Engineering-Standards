@@ -53,7 +53,8 @@
       "type": "string",
       "enum": [
         "RUNNING",
-        "STOPPED"
+        "STOPPED",
+        "RETIRED"
       ]
     },
     "actual_state": {
@@ -63,9 +64,31 @@
         "AVAILABLE",
         "PRESENT",
         "STOPPED",
+        "RETIRED",
         "OPTIONAL_OFFLINE",
         "OFFLINE",
         "ERROR"
+      ]
+    },
+    "deployment_target": {
+      "type": "string",
+      "enum": [
+        "LOCAL_WSL",
+        "CLOUD_CONTROL_ANCHOR"
+      ]
+    },
+    "compute_role": {
+      "type": "string",
+      "enum": [
+        "CONTROL_PLANE",
+        "STATELESS_WORKER"
+      ]
+    },
+    "network_cost_mode": {
+      "type": "string",
+      "enum": [
+        "UNMETERED",
+        "METERED_HOTSPOT"
       ]
     },
     "default_port": {

@@ -25,7 +25,7 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 
 <a id="personal-local"></a>
 
-1. **`PERSONAL_LOCAL`（单人本机自用）**。仅适用于单一所有者、无外部协作且仅在其本机或 WSL 运行的日常发布。以受控 engineering-manifest.yaml 的 project.release_profile 为准，策略冲突、声明缺失或范围不符时阻断简化流程。不得因远端失败自动降级。
+1. **`PERSONAL_LOCAL`（单人个人自用治理模式）**。适用于单一自然人所有者、无外部协作的个人工程日常发布；`release_profile=PERSONAL_LOCAL` 仅定义个人治理与审批边界，与物理部署目标 `deployment_target`（`LOCAL_WSL` 本机/WSL 或 `CLOUD_CONTROL_ANCHOR` 受控私网常驻云锚点）、算力角色 `compute_role`（`CONTROL_PLANE` | `STATELESS_WORKER`）及网络计费模式 `network_cost_mode`（`UNMETERED` | `METERED_HOTSPOT`）正交解耦（复用既有枚举字段，禁止重复定义同义状态）。以受控 engineering-manifest.yaml 的 project.release_profile 为准，策略冲突、声明缺失或范围不符时阻断简化流程。不得因远端失败自动降级。
    - **默认入口**。一个本地脚本串行执行下列四步，任一步失败返回非零并停止后续发布。GitHub 仅作代码备份。无需 GitHub Actions 触发或全绿、自托管 Runner 注册或隔离运维、PR、ghcr.io 推送、云端审批、正式标签、12 阶段、七组门禁或日常 Acceptance ZIP。不得要求补造旧格式字段。
    - **① verify**。从干净功能分支记录完整 HEAD，实跑单元、契约、集成测试及 STD-007 密钥扫描（含待推送历史）。相对上一运行版本有前端变更或无法排除时，在隔离环境执行一次真实浏览器冒烟。无前端改动须记录差异依据。所有必测项有实际断言且退出码为 0，空跑、跳过、失败、超时或缺证据均阻断。
    - **② 合入与备份**。核对仓库、权限、工作区及远端最新 main。本地 git merge --ff-only 合入已测提交，若分叉则回功能分支整合后重测。执行 git push origin main，读取远端 refs/heads/main 确认等于已测 HEAD。推送失败或身份漂移禁止部署。发布前记录当前在运行的上一版本完整提交或固定 prev 镜像并确认可恢复。涉及数据变化时先验证备份与恢复，无法安全回滚则停止。
@@ -64,16 +64,52 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 5. **边界不变量**：条件预授权自动发布仅覆盖已授权的 `PERSONAL_LOCAL` 日常应用补丁技术交付，**MUST NOT** 自动标记 `HUMAN_ACCEPTED`，且 **MUST NOT** 降低 `MAINTAINER_RELEASE` 或 `HIGH_ASSURANCE` 的任何既有审批与审计要求。
 
 <a id="distributed-cloud-anchor-and-hotspot-guard"></a>
-#### 1.3.2 分布式云锚点蓝绿切流、手机热点硬熔断 (`HOTSPOT_TRAFFIC_GUARD`) 与 3-2-1 加密灾备契约
+#### 1.3.2 分布式云端控制锚点、手机热点十进制 `500 MB/天` 硬熔断 (`HOTSPOT_TRAFFIC_GUARD`) 与 3-2-1 加密备份恢复契约
 
-1. **手机热点四重流量硬熔断 (`HOTSPOT_TRAFFIC_GUARD`)**：
-   - **默认 Fail-Closed 分级**：移动/多架构算力 Worker 仅在活动网卡为物理非 USB 有线以太网，或 Wi-Fi SSID（去首尾空格、不区分大小写）命中已登记白名单（含 `xiefeifeihu`、含 `zhoupa1188`、精确为 `301` 或 `301-5G`、含 `SXHZ`/`SXHZJF`/`圣翔`）且未触发热点否决项时判定为 `UNMETERED`；其余网络 **MUST** 一律归为 `METERED_HOTSPOT`。
-   - **同名手机热点一票否决 (`HOTSPOT_VETO_OVERRIDES_SSID = true`)**：凡命中操作系统计费连接标记（`NetworkCostType != Unrestricted`）、USB RNDIS/Remote NDIS 共享网卡、蓝牙 PAN/WWAN，或默认网关落入手机热点网段（`172.20.10.0/28`、`192.168.43.0/24`、`192.168.42.0/24`、`192.168.137.0/24`，除非同时匹配已信任固定路由器硬件 `BSSID`），**MUST** 无条件否决 SSID 白名单并强制锁定为 `METERED_HOTSPOT`。
-   - **热点模式硬限制**：`METERED_HOTSPOT` 模式下后台模型拉取、灾备镜像下载、大体积原始附件（`> 256 KB`）同步流量 **MUST** 为 **`0 B`**；Worker 按北京时间自然日累计业务收发总字节（`tx_bytes + rx_bytes`），满 **`500 MB/天`（`524,288,000` 字节）** **MUST** 立即触发 `HOTSPOT_DAILY_CAP_CIRCUIT_OPEN` 本地硬熔断暂停接单。
-2. **3-2-1 全自动离线密钥加密灾备**：
-   - 云锚点 **MUST** 定时（如每 6 小时）对控制面 SQLite、PostgreSQL (`pgvector`)、独立 Vault 状态与原件仓执行在线原子快照，经独立离线公钥（如 `age` / `AES-256-GCM`，解密私钥仅由 Owner 本地保管、不落远端备份机）加密后同步至至少两台异机私网节点（14 天滚动保留，零 PC 热点流量消耗），并由处于 `UNMETERED` 宽带的 PC 机会式拉取冷备镜像。
-3. **蓝绿灰度四场景终验切流**：
-   - 分布式控制面切换前 **MUST** 先通过灰度私有域名（如 `hub-next.in` / `kb-next.in`）完成四项真实端到端场景验收：① 全 PC 离线时的 24×7 混合向量检索与异步排单；② Worker 上线自动追平与 `60s` 断连租约回收；③ 热点 `500 MB` 硬熔断与同名热点网关一票否决；④ 加密灾备包异机完整解密恢复校验。四项全 `PASS` 后方可切换正式域名并保留 5 秒网关回切能力。
+1. **云端控制锚点、无状态算力与双 PC Local CPA 默认拓扑退役（协同 [`STD-002 §7`](../00-governance/STD-002-resource-ownership.md) / [`STD-012`](../10-runtime-boundary/STD-012-windows-wsl-docker-boundary.md)）**：
+   - **架构中立与实例事实边界**：`CLOUD_CONTROL_ANCHOR` 保持云厂商与 CPU 架构（`x86_64` / `aarch64`）中立，云部署不等于公网暴露；`OCI-161` 仅记录为 Owner `2026-12-20` 拓扑交接声明的当前部署实例（非 Standards 智能体实测线上目标）。全部个人 PC 离线时，云控制面保持 7×24 在线；权威状态与配额账本由明确属主在控制锚点独占持有，严禁以 `STATELESS_WORKER` 本地缓存充当权威源。
+   - **租约恢复与防重扣费**：`STATELESS_WORKER` 采用有界租约 + 心跳续租 + 租约围栏代次 + `task_run_id`/`settlement_key` 幂等提交；超时断连由控制锚点安全回收重排，严禁产生重复执行、重复计费/扣额或悬挂死锁。
+   - **四层拓扑区分**：在当前候选默认拓扑中，双 PC `cpa-local`（`18117`）默认退役（`desired_state: RETIRED`）并切换为 7×24 Cloud CPA（当前实例 `https://cpa.in.ecarx.eu.org/v1`），而本地 `Ollama`（`11434`）与无状态 Worker 继续服役；同时必须严格区分 `v3.2.0`–`v3.2.2` 历史已发布拓扑、单机迁移兼容态、当前候选默认拓扑与通用允许拓扑，**严禁删除 `18117`/`18317`/`18318` 历史迁移事实，亦严禁将该 URL 硬编码为所有消费端唯一合法地址**。
+   - **属主与凭据不变量**：保持 `ai-engineering-hub` 共享设施独占属主、`ai-kb-infra` 个人知识与 `external_ai_policy` 独占属主（`hub_override_forbidden=true`）及独立 Vault 本机回环 `127.0.0.1:8443` mTLS（Hub 主容器零明文凭据目录挂载）。
+
+2. **手机热点十进制 `500 MB/天` 四重硬熔断契约 (`HOTSPOT_TRAFFIC_GUARD`)**：
+   - **十进制阈值统一与候选期单位变更记录（`524288000 -> 500000000`）**：`HOTSPOT_DAILY_CAP_BYTES` 统一采用十进制 SI 单位 **`500,000,000` 字节（`500 MB/天`）**，`80%` 预警阈值 `HOTSPOT_WARN_80PCT_BYTES` 统一为 **`400,000,000` 字节（`400 MB/天`）**。早期未发布 `Std-032` 候选草案曾暂用二进制 `500 * 1024 * 1024 = 524,288,000` 字节（`500 MiB`）与 `419,430,400` 字节，现为对齐运营商十进制计费口径并预留安全裕度，在 `v3.3.0` 候选中统一收紧为 `500,000,000` / `400,000,000`（不触碰任何 `v3.2.0`–`v3.2.2` 历史已发布记录）。
+   - **四重热点识别规则与同名热点一票否决 (`HOTSPOT_VETO_OVERRIDES_SSID = true`)**：
+     1) **白名单与未知网络默认 Fail-Closed**：仅当全部风险遥测完整且零否决项触发时，物理非 USB 有线以太网或命中白名单的 Wi-Fi SSID（大小写不敏感：含 `xiefeifeihu`、含 `zhoupa1188`、精确等于 `301` 或 `301-5G`、含 `SXHZ`/`SXHZJF`/`圣翔`）可判定为 `UNMETERED`；任何未知网络或风险遥测缺失（如缺少 `os_cost_type`、`gateway_ip` 或有线网卡描述）**MUST** 保守回退为 `METERED_HOTSPOT`，严禁升级为 `UNMETERED`。
+     2) **操作系统计费连接否决**：凡 `os_cost_type` 标记为计费/漫游/限额（如 `Fixed`、`Variable`、`Metered`、`Roaming`、`ApproachingDataLimit`、`OverDataLimit`、`Restricted`）或非明确 `Unrestricted`，一律锁定 `METERED_HOTSPOT`。
+     3) **手机共享/蜂窝硬件网卡否决**：凡主活动网卡或并存活动网卡描述命中 USB NDIS/RNDIS、蓝牙 PAN、WWAN/Cellular、iPhone/Android Tethering 特征，即使同时插有受信任有线网或连接白名单 Wi-Fi，亦一律一票否决锁定 `METERED_HOTSPOT`。
+     4) **移动热点网关网段否决**：凡主网关或并存活动网关落入常见移动热点网段（`172.20.10.0/28`、`192.168.43.0/24`、`192.168.42.0/24`、`192.168.137.0/24`），除非该接口同时匹配已显式登记的受信任固定路由器硬件 `BSSID` 且无任何并存否决项，否则撞名/受信任 SSID **MUST NEVER** 覆盖否决项。
+   - **热点模式高流量禁令**：`METERED_HOTSPOT` 下后台模型权重拉取、大容量灾备镜像下载、超阈值大附件（`> 256 KiB`）同步及一切禁止类后台高流量作业预算 **MUST** 为 **`0 B`**。
+   - **十二项强制计量不变量（参考评估器 [`tools/hotspot_traffic_guard.py`](../../tools/hotspot_traffic_guard.py)）**：
+     1) **统计自然日**：严格按北京时间自然日（`UTC+08:00` / `Asia/Shanghai`，`00:00:00`–`23:59:59`）累计，拒绝无时区时间隐式依赖宿主本地时区；
+     2) **双向字节累计**：同时累计受控发送与接收字节（`tx_bytes + rx_bytes`）；
+     3) **明确计量主体与受控业务流量范围**：显式绑定 `accounting_subject_id`（如具体 Worker 节点实例），计量范围覆盖该主体在热点模式下的全部受控业务通道收发流量；
+     4) **80% 预警阈值**：已用加在途预留达到 `400,000,000` 字节时进入 `HOTSPOT_WARN_80PCT` 预警态；
+     5) **100% 停领硬熔断**：已用加在途预留 `>= 500,000,000` 字节时立即进入 `HOTSPOT_DAILY_CAP_CIRCUIT_OPEN`，停止认领任何新任务（`can_claim_tasks=false`）；
+     6) **在途任务与预留预算显式记账**：严格区分已结算 `used_bytes` 与在途任务预留 `reserved_in_flight_bytes`，以 `effective_committed_bytes = used_bytes + reserved_in_flight_bytes` 计算剩余可用预算；
+     7) **超剩余预算预估任务拒领**：认领前校验任务双向预估流量 `estimated_task_bytes`，凡超过当前剩余未预留预算的一律拒领；
+     8) **并发领单防双花**：多并发认领请求必须通过原子检查与预留（Atomic Check-and-Reserve）扣减可用预算，严禁并发读取旧余额重复消费同一剩余额度；
+     9) **长连接与分块传输中途重检暂停**：流式长连接与分块传输必须在每个分块检查点执行中途重检（Mid-stream Recheck），一旦累计加下一分块将越过 `500,000,000` 字节（或中途切入热点且无有效预留），立即暂停传输并安全落盘本地 `Outbox`；
+     10) **进程重启持久化不丢账**：Worker/Agent 进程重启不得清零当日已用与未结预留预算，必须通过带 SHA-256 完整性校验的持久化状态快照恢复；快照损坏或被篡改时 Fail-Closed 熔断；
+     11) **遥测异常与边界切换零误放行**：遥测不可用、负数字节（**严禁将负值截断为 `0` 后放行**）、网卡计数器重置/回退、系统时钟回拨、跨北京时间零点翻日及 `UNMETERED <-> METERED_HOTSPOT` 网络模式切换（同日切回热点必须保留当日既有热点累计值，从固定网切入热点必须立即零化后台同步预算并暂停无界在途流）均 **MUST NOT** 导致误放行；
+     12) **熔断期最小控制流量、重接入恢复条件与诚实职责边界**：熔断打开期间仅允许极低频租约释放/状态上报最小控制报文（有界上限如 `<= 4,096 B`），仅当单调时钟跨入新北京时间自然日且状态健康、或经完整遥测核验切换至真实 `UNMETERED` 网络时方可恢复执行；`tools/hotspot_traffic_guard.py` 定位为**规范参考策略评估器（`REFERENCE_POLICY_EVALUATOR`）**，真实链路字节采集与传输层截断由下游消费端计量执行器实施，**严禁虚假宣称“达到阈值停止领单 == 物理网卡/无线链路零字节超调”**。
+
+3. **3-2-1 公钥加密备份与隔离恢复验证十一项不变量契约**：
+   - 分布式权威状态与关键业务数据灾备（协同第 6 节）**MUST** 满足以下全部 11 项可核验不变量：
+     1) **至少 3 份副本（`3 Copies`）**：至少保留 1 份主运行副本与 2 份独立加密备份副本（总副本数 `>= 3`）；
+     2) **至少 2 类独立存储介质/故障域（`2 Fault Domains`）**：副本跨至少 2 个独立存储介质或独立宿主机故障域分布，严禁同机同盘多目录伪装多副本；
+     3) **至少 1 份异地副本（`>= 1 Offsite Copy`）**：至少 1 份加密备份存放于与主控制锚点物理/主机隔离的异地节点；
+     4) **离线/隔离副本适用性显式声明**：明确声明并维护离线或隔离冷备副本（如固定宽带 PC 机会式拉取的隔离冷备镜像，或对纯无状态组件给出经审核的 `NOT_APPLICABLE_JUSTIFIED` 理由，禁止静默缺省）；
+     5) **受控公钥加密（`Public-Key Recipient Encryption`）**：备份归档在离开源锚点前必须使用受控接收方公钥加密（如 `age` X25519 或非对称封装 `AES-256-GCM`），严禁明文备份传输或落盘；
+     6) **解密私钥严禁与备份无保护同机共存**：解密私钥仅由 Owner 在受控本地/离线安全边界保管，**MUST NEVER** 无保护地与备份归档同机同仓存放；
+     7) **自动备份作业零云端常驻解密私钥**：云端定时备份与同步作业仅需接收方加密公钥，**MUST NOT** 依赖或驻留云端解密私钥；
+     8) **完整性摘要、时间戳、范围与恢复身份必记**：每份备份清单必须完整记录密文 `SHA-256` 摘要、UTC 生成时间戳、纳入备份的数据范围（`included_scopes`）、公钥指纹及恢复代码/Schema 身份（`source_commit` / `schema_revision`）；
+     9) **支持隔离环境恢复演练与一致性校验**：必须支持在独立隔离目录/沙盒库（严禁覆盖现网生产库）执行真实解密、摘要核验与数据库/账本一致性校验；
+     10) **备份生成成功 `!=` 恢复验证通过**：密文备份生成与同步成功（`backup_generation_status=PASS`）**MUST NEVER** 等同于或自动标记为恢复验证通过（`restore_verification_status=PASS`）；未经真实隔离恢复演练通过，严禁报告灾备就绪；
+     11) **严格服从热点流量护栏且不硬编码云厂商免费配额**：云间同步不消耗 PC 流量，任何 PC 端冷备拉取 **MUST** 服从 `HOTSPOT_TRAFFIC_GUARD`（`METERED_HOTSPOT` 下冷备拉取流量强制为 `0 B`），且通用规范条款不硬编码特定云厂商免费额度。
+
+4. **蓝绿灰度四场景终验切流**：
+   - 分布式控制面切换前 **MUST** 先通过灰度受控入口完成四项真实场景验收：① 全 PC 离线时的 7×24 混合检索与异步排单；② `STATELESS_WORKER` 上线追平与租约超时幂等回收；③ 热点十进制 `500,000,000` 字节硬熔断与撞名热点一票否决；④ 3-2-1 加密备份异机隔离解密恢复演练通过。四项全 `PASS` 后方可正式切流并保留快速回滚点。
 
 2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
    - **适用场景**：多人协同开发工程。
@@ -309,4 +345,4 @@ AI 平台发布工程规范必须支持多种运行部署形态，发布适配�
 
 
 ### 6.3 恢复验证
-备份 MUST 覆盖所有实际可写数据挂载，使用数据库一致性备份或经授权的写入静止窗口；仅复制 data/ 不代表完整备份。上线前 MUST 将备份在隔离目录实际恢复并核验摘要与数据库完整性。恢复失败 MUST 阻断部署。回滚 MUST 停止写入后恢复数据并验证原编排归属、健康、Commit 及完整镜像身份，重复执行仍应收敛。备份与原编排配置可能含私人数据，MUST 不进入 Git、日志与验收交付包。
+备份 MUST 覆盖所有实际可写数据挂载，使用数据库一致性备份或经授权的写入静止窗口；仅复制 data/ 不代表完整备份，且**备份归档生成成功绝不等于恢复验证通过（`backup_generation_status=PASS != restore_verification_status=PASS`）**。上线前 MUST 将备份在隔离目录实际恢复并核验摘要、解密完整性（若启用 §1.3.2 公钥加密灾备）与数据库完整性。恢复失败或未执行隔离恢复验证 MUST 阻断部署。回滚 MUST 停止写入后恢复数据并验证原编排归属、健康、Commit 及完整镜像身份，重复执行仍应收敛。备份与原编排配置可能含私人数据，MUST 不进入 Git、日志与验收交付包。

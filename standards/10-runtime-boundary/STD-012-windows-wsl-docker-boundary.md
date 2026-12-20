@@ -2,11 +2,11 @@
 
 ```text
 STANDARD_ID=STD-012
-VERSION=1.1.3
+VERSION=1.2.0
 STATUS=ACTIVE
-SCOPE=跨 Windows 宿主、WSL2 子系统与 Docker 桥接网络的开发与运行环境
+SCOPE=跨 Windows 宿主、WSL2 子系统、Docker 桥接网络与受控私网分布式云端控制锚点 (CLOUD_CONTROL_ANCHOR / STATELESS_WORKER) 的开发与运行环境边界
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-09-25
+LAST_UPDATED=2026-12-20
 ```
 
 ### 规范性关键词说明 (Normative Keywords)
@@ -71,3 +71,18 @@ LAST_UPDATED=2026-09-25
    - **MUST NOT** 要求精简生产镜像安装 `git` CLI。
    - **MUST NOT** 要求向生产容器暴露宿主机 `.git`、私密凭据或扩大容器权限。
    - 本契约仅确保无 Git 运行态诚实表达，**MUST NOT** 降低依赖真实制品身份的正式发布与执行门禁（`UNVERIFIABLE_NO_GIT` 时 `release_gate_satisfied` 保持 `false`）。
+
+---
+
+## 4. 分布式云端控制锚点 (`CLOUD_CONTROL_ANCHOR`) 与无状态算力节点 (`STATELESS_WORKER`) 运行时边界
+
+当工程在 `PERSONAL_LOCAL` 或其他受控治理模式下采用“常驻云端控制锚点 + 按需无状态算力终端”拓扑时，运行时边界 **MUST** 满足以下正交契约（协同 [`STD-002 §7`](../00-governance/STD-002-resource-ownership.md) 与 [`STD-032 §1.3.2`](../13-git-release/STD-032-release-engineering-contract.md#distributed-cloud-anchor-and-hotspot-guard)）：
+
+1. **部署目标与治理模式正交隔离**：
+   - `deployment_target`（`LOCAL_WSL` | `CLOUD_CONTROL_ANCHOR`）、`compute_role`（`CONTROL_PLANE` | `STATELESS_WORKER`）与 `network_cost_mode`（`UNMETERED` | `METERED_HOTSPOT`）同 `release_profile`（`PERSONAL_LOCAL`）正交解耦；第 1–2 节单机 Windows/WSL/Docker 回环与网桥边界继续完整适用于 `LOCAL_WSL` 部署目标及本地 Worker 宿主机。
+2. **受控私网暴露红线（云端部署 `!=` 公网裸露）**：
+   - `CLOUD_CONTROL_ANCHOR`（云厂商与 `x86_64`/`aarch64` 架构中立；Owner `2026-12-20` 拓扑交接记录当前部署实例为 `OCI-161`）上的控制面与业务入口 **MUST** 仅通过受认证私网网格或受控反向代理（`exposure: private_mesh`）提供跨终端访问，**MUST NOT** 无认证裸露 Docker 守护进程、数据库端口或内部管理端口至公网。
+   - 独立凭据服务 `shared-vault-owner` / `hub-vault-owner` 在云锚点上 **MUST** 继续严格仅绑定锚点宿主机本机回环 `127.0.0.1:8443` 并强制 mTLS，严禁跨主机直接暴露 Vault 监听端口，Hub 主应用容器严禁挂载明文凭据目录。
+3. **无状态算力节点与推理链路边界**：
+   - `STATELESS_WORKER` 节点仅通过受控私网向 `CLOUD_CONTROL_ANCHOR` 发起心跳、短租约认领与幂等结果回传，**MUST NOT** 在 Worker 本地缓存中驻留独占业务权威账本或配额主状态；当全部个人 PC 离线时，云端控制面保持独立可用。
+   - 在当前候选默认拓扑中，双 PC `cpa-local`（`18117`）默认退役（`desired_state: RETIRED`）并统一由 7×24 Cloud CPA（当前实例 `https://cpa.in.ecarx.eu.org/v1`，私有直连 HTTPS）提供常驻代理，同时完整保留 `v3.2.0`–`v3.2.2` 的 `18117`/`18317`/`18318` 历史边界条款与单机迁移兼容性；Worker 宿主机本地 `Ollama`（`11434`）不退役，并在移动/未知网络下严格服从 `HOTSPOT_TRAFFIC_GUARD`（十进制 `500,000,000` 字节/天硬熔断）。

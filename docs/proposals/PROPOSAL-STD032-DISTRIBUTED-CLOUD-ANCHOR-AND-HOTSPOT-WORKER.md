@@ -1,6 +1,6 @@
 ---
 document_id: "DOC-STD032-DISTRIBUTED-CLOUD-ANCHOR-PROPOSAL"
-document_version: "1.0.0"
+document_version: "1.1.0"
 project_id: "ai-engineering-standards"
 document_type: "TECHNICAL_DESIGN"
 status: "CANDIDATE"
@@ -8,10 +8,10 @@ approval_status: "IN_REVIEW"
 approval_scope: "OWNER_MANDATORY"
 approval_evidence_ref: null
 source_commit: null
-applies_to_release: "v3.3.0-PROPOSED"
-last_updated: "2026-12-19"
+applies_to_release: "v3.3.0-CANDIDATE"
+last_updated: "2026-12-20"
 supersedes: null
-change_summary: "提出跨工程分布式云端常驻控制锚点（oci-161）、跨架构无状态算力 Worker、手机热点 500MB/天四重硬熔断契约（HOTSPOT_TRAFFIC_GUARD）、3-2-1 云内免流量自动加密灾备与临时主力 PC 退役契约（Std-032）"
+change_summary: "整合 Owner 2026-12-20 拓扑交接：解耦 PERSONAL_LOCAL 与 CLOUD_CONTROL_ANCHOR/STATELESS_WORKER，双 PC Local CPA 默认拓扑退役并切换 7x24 Cloud CPA（完整保留 v3.2.0-v3.2.2 历史事实），统一十进制 500,000,000 字节/天（400,000,000 预警）12 项热点计量不变量与 3-2-1 公钥加密备份隔离恢复 11 项不变量"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: false
 ---
@@ -25,14 +25,14 @@ primary_entrypoint: false
 
 ---
 
-## 1. 背景与已核验实机资源事实（`RUNTIME_VERIFIED` · 2026-12-18～12-19）
+## 1. 背景与 Owner 拓扑交接资源台账（`OWNER_DECLARED_TOPOLOGY_HANDOFF` · 2026-12-18～12-20）
 
 单机绑定模式无法同时满足以下真实个人工程场景：
 1. **多终端不常开机且网络异构**：移动新主力机 `XFFHJ`（Win11 Pro / 24 核 / 32G RAM / RTX 4060 8G）多数时间处于**关机**或**手机热点计费网络**状态；短期办公主力机 `sxhz-xw`（Win11 / RTX 5060）未来将**重置回收并彻底停用**；老旧机 `win10-zpa`（Win10 / 单 C 盘）仅适合作为**零安装纯浏览器使用端**。
 2. **多机双向同步关系型/向量/签名账本不可行**：跨 PC 双向同步 SQLite、MySQL、Elasticsearch 与 Vault Ed25519 签名哈希链必然引发主键冲突、向量索引损坏与审计链分叉。
 3. **跨架构（Intel / AMD / ARM）长期演进需求**：算力终端涵盖 Intel、AMD 与 ARM64，重型 `amd64` 专属单机栈无法在异构终端间自由流转。
 
-### 1.1 四台私网云 VPC 与三台终端实测台账（`RUNTIME_VERIFIED`）
+### 1.1 四台私网云节点与三台终端拓扑台账（Owner `2026-12-20` 交接实例事实，非 Standards CI 在线探针目标）
 
 | 节点标识 | Tailscale IP | 实测架构与规格 | 实测可用存储 | 直连 RTT | 规划定位 |
 | :--- | :--- | :--- | :--- | :---: | :--- |
@@ -64,7 +64,10 @@ primary_entrypoint: false
 2. **分布式 PC 无状态算力层（Intel / AMD / ARM 通用 Worker）**：
    - 重存储（48 GB Ollama GGUF 模型权重、未纳管海量本地资料归档）与重算力（GPU 推理、多模态视觉理解、批量文档切片向量化、复杂 PDF 版面/OCR 解析）100% 保留在 PC 端；
    - 任意架构 PC 仅需 `Tailscale + 原生 Ollama + 轻量纯 Python hub-worker-agent` 即可接入，**禁止在 Worker PC 上保存独占业务权威状态**；
-   - 无在线 Worker 时，重算力任务进入 `QUEUED_WAITING_FOR_WORKER` 持久化队列；在线 Worker 通过 **短租约 + 心跳续租（`lease_ttl=60s`，心跳 `20s`）+ 本地 Outbox 幂等提交（`task_run_id` / `settlement_key`）** 认领并回传轻量化结果（KB 级文本/向量 JSON）。
+   - 无在线 Worker 时，重算力任务进入 `QUEUED_WAITING_FOR_WORKER` 持久化队列；在线 `STATELESS_WORKER` 通过 **短租约 + 心跳续租（`lease_ttl=60s`，心跳 `20s`）+ 租约围栏代次 + 本地 Outbox 幂等提交（`task_run_id` / `settlement_key`）** 认领并回传轻量化结果（KB 级文本/向量 JSON），休眠或热点熔断失联时由控制锚点安全回收重排，杜绝重复执行、重复扣费与悬挂死锁。
+3. **双 PC `Local CPA` 默认拓扑退役与四层拓扑兼容（Owner `2026-12-20` 更新）**：
+   - 在当前候选默认拓扑中，双 PC 上的 `cpa-local`（`18117`）默认退役（`desired_state: RETIRED`），统一由 7×24 `Cloud CPA`（当前实例 `https://cpa.in.ecarx.eu.org/v1`）提供常驻在线推理代理；PC 端 `Ollama`（`11434`）与无状态算力 Worker **不退役**；
+   - 严格区分四层拓扑：① `v3.2.0`–`v3.2.2` 历史单机交接事实（`18117`/`18317`/`18318` 条款与证据永久保留不可删改）、② 单机/兼容拓扑迁移兼容（若兼容拓扑显式启用 `cpa-local`，仍归 Hub 独占并受单活跃 OAuth 租约保护）、③ 当前候选默认拓扑、④ 通用规范允许拓扑（不硬编码单一 URL 或云厂商为所有消费端唯一合法配置）。
 
 ### 2.2 手机热点与计费网络四重流量硬熔断契约（`HOTSPOT_TRAFFIC_GUARD`）
 
@@ -86,16 +89,19 @@ primary_entrypoint: false
 3. **`METERED_HOTSPOT` 模式下的动作禁令**：
    - **强制暂停（0 字节后台同步）**：立即挂起云端冷备镜像下载、Syncthing 文件夹同步、模型权重拉取、Docker 镜像更新及未显式确认的大文件（`> 5 MB`）拉取；
    - **仅放行轻控制与纯文本推理流**：仅允许心跳、任务认领及本地 GPU 推理后的纯文本/向量 JSON 回传；Hub 路由器感知节点的 `network_cost_mode=METERED_HOTSPOT` 后，优先将含大附件拉取的任务派发给 `UNMETERED` 节点或排队等待。
-4. **单日 `500 MB` 硬熔断（`DAILY_HOTSPOT_BYTE_CAP = 524,288,000`）**：
-   - Agent 实时累计当日（自然日，本地时区）在 `METERED_HOTSPOT` 模式下经业务通道收发的总字节数；
-   - 一旦当日累计达到 **`500 MB`**（可配置），立即触发硬熔断（`HOTSPOT_DAILY_CAP_TRIPPED`），自动暂停认领新任务并上报 Hub，直至次日零点或切换回已核验的 `UNMETERED` 固定网络。
+4. **单日十进制 `500 MB/天` 硬熔断（`HOTSPOT_DAILY_CAP_BYTES = 500,000,000`，80% 预警 `400,000,000`）**：
+   - **候选期单位校准记录（`524,288,000 -> 500,000,000`）**：早期未发布草案曾暂用 `500 MiB = 524,288,000` 字节，现统一校准为十进制 SI **`500,000,000` 字节（`500 MB/天`）** 与 **`400,000,000` 字节（80% 预警）**（不改动任何历史已发布版本记录）；未知网络或风险遥测缺失一律保守进入 `METERED_HOTSPOT`；
+   - 严格执行 `STD-032 §1.3.2` 十二项计量不变量：北京时间自然日（`UTC+8`）、`tx_bytes + rx_bytes` 双向累计、显式计量主体、在途预留与预估超额拒领、并发原子防双花、长连接/分块中途重检暂停落盘 `Outbox`、进程重启带摘要快照持久化恢复、负值/缺遥测/计数器回退/时钟回拨/跨零点翻日/网络模式切换 Fail-Closed 零误放行（严禁将负数截断为 0 放行），以及熔断后最小控制心跳与恢复边界；
+   - 诚实职责边界：`tools/hotspot_traffic_guard.py` 为规范参考策略评估器，消费端计量执行器负责真实套接字采集与流控截断，不宣称“阈值停领 == 物理无线链路零字节超调”。
 
-### 2.3 全自动防回收 3-2-1 加密灾备与临时主力机退役契约
+### 2.3 3-2-1 公钥加密备份、隔离恢复验证与临时主力机退役契约
 
-1. **云内免 PC 流量双异地热备（每 6 小时）**：
-   - `oci-161` 每 6 小时自动对 Hub SQLite、AI-KB SQLite、轻量检索库与 Vault 账本执行一致性在线备份 → `zstd` 压缩 → **独立备份密钥（`age` / AES-256-GCM）强加密** → 生成 SHA-256 清单 → 经 Tailscale 同步至 `oci-168` 与 `oci-140`（滚动保留 14 天，完全不消耗任何 PC 热点流量，且仅占 Oracle 每月 10 TB 免费出站流量的 `< 0.5%`）。
-2. **PC 固定网机会性冷备拉取**：
-   - 任意 Worker PC 仅在处于 `UNMETERED` 无限流量网络时，自动将最新一份加密备份包拉取至本地 `D:\AI-KB\Backup\cloud-anchor-mirror\` 并校验哈希。
+1. **云内免 PC 流量 3-2-1 公钥加密热备与隔离恢复（满足 `STD-032 §1.3.2` 全部 11 项不变量）**：
+   - 至少 **3 份副本**、跨至少 **2 类独立存储介质/宿主机故障域**、至少 **1 份异地副本**（如 `oci-161` 主库 + `oci-168` 与 `oci-140` 异机备份仓）并显式声明离线/隔离冷备策略；
+   - `oci-161` 定时在线快照经 `zstd` 压缩后使用**受控接收方公钥（如 `age` X25519 / 非对称封装 `AES-256-GCM`）强加密**，记录密文 `SHA-256`、UTC 时间戳、备份范围与代码/Schema 恢复身份；**解密私钥仅由 Owner 本地/离线保管，严禁与备份无保护同机存放，云端备份作业零常驻解密私钥**；
+   - **备份生成成功 `!=` 恢复验证通过**：必须通过独立隔离沙盒目录/库执行解密、摘要与数据库一致性恢复演练通过后，方可判定灾备恢复验证 `PASS`。
+2. **PC 固定网机会性冷备拉取（严格服从热点护栏）**：
+   - Worker PC 仅在经完整遥测核验处于 `UNMETERED` 网络时机会式拉取加密冷备镜像并校验哈希；`METERED_HOTSPOT` 模式下冷备拉取流量强制为 `0 B`。
 3. **临时主力机（`sxhz-xw`）安全退役门禁（`decommission-pc.ps1`）**：
    - 重置回收任意 PC 前执行退役脚本，机器强制校验：① 四仓所有本地分支与 Worktree 无未推送提交、② 无未归档至云锚点的独有业务数据、③ 云内三副本最新备份哈希校验 `PASS`、④ 从 Hub 吊销该节点 Worker 身份令牌；全部通过后输出 `SAFE_TO_RESET_PC = PASS`。
 
@@ -109,7 +115,7 @@ primary_entrypoint: false
 | **R2** | **全 PC 关机时无法算提问向量** | 所有 GPU PC 关机，`win10-zpa` 发起语义检索 | `oci-161` 本地 ARM64 CPU 部署同哈希 `qwen3-embedding:0.6b`（仅 600 MB，单句查询 `< 150 ms`），强制校验 `model_digest + dim=1024` 一致性 |
 | **R3** | **移动热点/电梯断网丢结果或重扣费** | 5G 抖动或退化走 Tailscale DERP 中继瞬断 | Worker 本地持久化 Outbox 暂存回包 + `task_run_id` / `settlement_key` 端到端幂等重试 |
 | **R4** | **笔记本合盖休眠导致任务卡死** | `XFFHJ` 执行中途 Modern Standby 休眠 | 60s 短租约 + 20s 心跳续期；超时未续租由 `oci-161` 自动回收租约重新入队 |
-| **R5** | **多 PC 共用 Local CPA OAuth 互踢** | 两台 PC 同时刷新同一订阅 `refresh_token` | Hub 实施单活跃 `cpa-local` 租约锁（同一时刻仅一台 PC 激活 Local CPA 刷新），PC Worker 默认专注跑零费用 Ollama |
+| **R5** | **多 PC 共用 Local CPA OAuth 互踢** | 两台间歇在线 PC 同时刷新同一订阅 `refresh_token` | **当前候选默认拓扑退役双 PC `cpa-local`（切换为 7×24 Cloud CPA）**；兼容拓扑若显式启用仍强制 Hub 单活跃刷新租约锁，PC Worker 默认专注跑零费用 Ollama |
 | **R6** | **`oci-161` 94 GB 磁盘写满或日志膨胀** | 容器日志或上传附件累积且不可新建云盘 | 全局 Docker `max-size=20m, max-file=3`；50 GB 告警 / 65 GB 硬拦截新大文件写入；本地仅留 2 份快照 |
 | **R7** | **云主机意外宕机或厂商回收** | `oci-161` 故障或被回收 | Ampere 内存保持 `23%～30%` 保活 + `oci-168` / `oci-140` 6 小时加密双备份 + PC 冷备 + 10 分钟一键异机恢复脚本与 Caddy 秒级切流 |
 | **R8** | **跨仓实施干扰现网稳定基线** | 5 仓改造期间影响现有服务 | 蓝绿灰度先行（`hub-next.in` / `kb-next.in` 全绿并通过 4 大场景实测后，最后一步才切 `hub.in` / `kb.in`，支持 5 秒切回） |

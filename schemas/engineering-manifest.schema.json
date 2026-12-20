@@ -114,6 +114,20 @@
             "NON_RUNTIME_ARTIFACT"
           ]
         },
+        "deployment_target": {
+          "type": "string",
+          "description": "Orthogonal runtime deployment target decoupled from release_profile governance mode (STD-012 / STD-032 §1.3)",
+          "enum": [
+            "LOCAL_WSL",
+            "CLOUD_CONTROL_ANCHOR"
+          ]
+        },
+        "hotspot_traffic_guard": {
+          "$ref": "#/$defs/hotspot_traffic_guard_policy"
+        },
+        "backup_recovery_policy": {
+          "$ref": "#/$defs/encrypted_backup_321_policy"
+        },
         "repo_path_hints": {
           "type": "object",
           "properties": {
@@ -271,7 +285,29 @@
               "loopback",
               "docker_internal",
               "optional_tunnel",
+              "private_mesh",
               "none"
+            ]
+          },
+          "deployment_target": {
+            "type": "string",
+            "enum": [
+              "LOCAL_WSL",
+              "CLOUD_CONTROL_ANCHOR"
+            ]
+          },
+          "compute_role": {
+            "type": "string",
+            "enum": [
+              "CONTROL_PLANE",
+              "STATELESS_WORKER"
+            ]
+          },
+          "network_cost_mode": {
+            "type": "string",
+            "enum": [
+              "UNMETERED",
+              "METERED_HOTSPOT"
             ]
           },
           "lifecycle_policy": {
@@ -287,7 +323,8 @@
             "type": "string",
             "enum": [
               "RUNNING",
-              "STOPPED"
+              "STOPPED",
+              "RETIRED"
             ]
           },
           "endpoints": {
@@ -303,6 +340,9 @@
                 "type": "string"
               },
               "docker_consumer": {
+                "type": "string"
+              },
+              "private_mesh": {
                 "type": "string"
               }
             }
@@ -433,6 +473,85 @@
           "type": "integer",
           "minimum": 1,
           "description": "Owner-reviewed minimum number of passing tests required for this gate"
+        }
+      }
+    },
+    "hotspot_traffic_guard_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "enabled",
+        "daily_cap_bytes",
+        "warn_80pct_bytes",
+        "veto_overrides_ssid",
+        "accounting_timezone",
+        "fail_closed_on_missing_telemetry"
+      ],
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "daily_cap_bytes": {
+          "type": "integer",
+          "const": 500000000,
+          "description": "Decimal SI 500 MB/day hard circuit-breaker cap (500,000,000 bytes; candidate draft 524,288,000 MiB superseded)"
+        },
+        "warn_80pct_bytes": {
+          "type": "integer",
+          "const": 400000000,
+          "description": "Decimal SI 400 MB/day 80% warning threshold (400,000,000 bytes)"
+        },
+        "veto_overrides_ssid": {
+          "const": true
+        },
+        "accounting_timezone": {
+          "const": "UTC+08:00"
+        },
+        "fail_closed_on_missing_telemetry": {
+          "const": true
+        }
+      }
+    },
+    "encrypted_backup_321_policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "min_total_copies",
+        "min_fault_domains",
+        "min_offsite_copies",
+        "public_key_encryption_required",
+        "private_key_colocated_with_backup",
+        "cloud_resident_decryption_private_key_allowed",
+        "isolated_restore_verification_required",
+        "obeys_hotspot_traffic_guard"
+      ],
+      "properties": {
+        "min_total_copies": {
+          "type": "integer",
+          "minimum": 3
+        },
+        "min_fault_domains": {
+          "type": "integer",
+          "minimum": 2
+        },
+        "min_offsite_copies": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "public_key_encryption_required": {
+          "const": true
+        },
+        "private_key_colocated_with_backup": {
+          "const": false
+        },
+        "cloud_resident_decryption_private_key_allowed": {
+          "const": false
+        },
+        "isolated_restore_verification_required": {
+          "const": true
+        },
+        "obeys_hotspot_traffic_guard": {
+          "const": true
         }
       }
     }

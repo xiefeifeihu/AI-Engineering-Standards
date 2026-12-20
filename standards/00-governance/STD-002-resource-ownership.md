@@ -197,15 +197,44 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ---
 
-## 7. 分布式云锚点与跨架构无状态算力节点扩展契约 (`PERSONAL_LOCAL` 零费用私网拓扑)
+## 7. 分布式云锚点、无状态算力节点与双 PC Local CPA 默认拓扑退役扩展契约 (`v3.3.0` 候选演进)
 
-在 `PERSONAL_LOCAL` 模式下，当个人终端包含多台间歇性在线或移动热点算力 PC 时，允许将常驻控制面与重型算力面按以下契约解耦，同时保持全部既有属主与安全红线不变：
+为支持多终端间歇在线、异构算力与移动热点计费网络场景，本节将治理模式与物理部署拓扑正交解耦，并在保持第 1–6 节全部既有属主与安全红线 100% 不变的前提下定义分布式扩展契约：
 
-1. **常驻控制锚点 (`CLOUD_CONTROL_ANCHOR`)**：
-   - `AI-Engineering-Hub` 主控制面、同机独立回环 `hub-vault-owner`（`127.0.0.1:8443` mTLS，Hub 主应用容器零明文目录挂载）以及 `AI-KB Control Center` 主控制面与轻量化混合检索层（`PostgreSQL + pgvector + FTS` + 同机轻量单句查询向量编码器）允许同机部署于 24×7 常驻私网云锚点（如 `oci-161`），消除多终端 SQLite / 索引库双写分裂。
-   - **零费用与存储水位红线**：云锚点 **MUST** 严格运行于零费用免费配额（如 Oracle Always Free 200 GB 块存储上限）之内，**MUST NOT** 新建超额云盘或任何付费云资源；云锚点必须实施 Docker 日志轮转与磁盘高水位硬阻断（如 `50 GB` 告警 / `65 GB` 阻断大附件上传）。
-   - **知识主权与外发守门不变量**：`AI-KB` 在云锚点上继续独占执行 `external_ai_policy`（`hub_override_forbidden=true`），`LOCAL_ONLY` 资料在全部本地 PC 离线时 **MUST NOT** 外发至 `cpa-cloud`，且 Owner 网页人工审批唯一性保持不变。
-2. **多架构无状态重算力节点 (`STATELESS_COMPUTE_WORKER`)**：
-   - 重存储模型权重（如 48 GB Ollama GGUF）、GPU 推理/视觉/OCR、大文档深度解析与批量向量化保留在跨架构（`x86_64` / `aarch64`）无状态算力 PC Worker 上按需执行；老旧终端可作为零后端纯 Web 浏览器使用端接入。
-   - Worker 领单 **MUST** 采用有界短租约（如 `60s` TTL + `20s` 心跳，休眠失联自动归还云端队列）及本地持久化 `Outbox` + `task_run_id`/`settlement_key` 幂等回传；多 Worker 并存时 `cpa-local` OAuth 令牌刷新 **MUST** 受控于 Hub 全局单活跃刷新租约。
-   - 算力 PC 永久退役重置前，**MUST** 通过退役自检脚本（`decommission-pc.ps1`）完成代码推送核验、`Outbox` 排空、云端三副本加密灾备哈希对齐及节点凭证吊销。
+### 7.1 四维正交拓扑解耦（复用既有字段、禁止同义状态重复定义）
+
+受管工程与资源清单（[`schemas/engineering-manifest.schema.json`](../../schemas/engineering-manifest.schema.json)、[`schemas/resource.schema.json`](../../schemas/resource.schema.json)）**MUST** 将以下四个正交维度严格解耦，直接复用既有枚举与状态字段（如 `release_profile`、`desired_state`、`actual_state`），**MUST NOT** 发明同义重复状态字段：
+1. **治理与发布模式 (`release_profile`)**：`PERSONAL_LOCAL` | `MAINTAINER_RELEASE` | `HIGH_ASSURANCE`。`PERSONAL_LOCAL` 定义“单一自然人所有者、无外部团队协作”的个人治理边界，**不再与“单台本机或单机 WSL”物理部署位置硬绑定**。
+2. **部署目标 (`deployment_target`)**：`LOCAL_WSL`（本机 Windows / WSL2 容器或进程环境）| `CLOUD_CONTROL_ANCHOR`（受控私网 7×24 常驻云端控制锚点）。
+3. **算力与职责角色 (`compute_role`)**：`CONTROL_PLANE`（常驻控制面与唯一权威账本持有角色）| `STATELESS_WORKER`（跨架构按需无状态重算力执行角色，正文亦称 `STATELESS_COMPUTE_WORKER`）。
+4. **网络计费模式 (`network_cost_mode`)**：`UNMETERED`（已核验无限流量固定网络）| `METERED_HOTSPOT`（手机热点或风险未知网络，强制受 [`STD-032 §1.3.2`](../13-git-release/STD-032-release-engineering-contract.md#distributed-cloud-anchor-and-hotspot-guard) `HOTSPOT_TRAFFIC_GUARD` 约束）。
+
+### 7.2 常驻云端控制锚点 (`CLOUD_CONTROL_ANCHOR`) 与无状态算力节点 (`STATELESS_WORKER`)
+
+1. **云端控制锚点契约 (`CLOUD_CONTROL_ANCHOR`)**：
+   - **云厂商与 CPU 架构中立**：规范条款保持云厂商中立与 CPU 架构中立（同时支持 `x86_64` 与 `aarch64` 标准 Linux 容器/服务宿主），**MUST NOT** 在通用规范条款中硬编码特定云厂商免费套餐配额。根据 Owner `2026-12-20` 拓扑交接声明，`OCI-161`（`aarch64` 私网节点）记录为**当前候选部署实例事实**（`OWNER_DECLARED_TOPOLOGY_INSTANCE`，非 Standards 仓库编码智能体在线实测生产目标，亦非所有消费端唯一合法主机）。
+   - **全 PC 离线连续在线能力**：`AI-Engineering-Hub` 主控制面、同机独立回环 `shared-vault-owner` / `hub-vault-owner`（严格仅绑定锚点本机回环 `127.0.0.1:8443` mTLS，Hub 主应用容器零明文凭据目录挂载）以及 `AI-KB Control Center` 主控制面与轻量混合检索层允许部署于 `CLOUD_CONTROL_ANCHOR`；当全部个人 PC 关机或离线时，控制面经受控私网（`private_mesh`，云部署不等于强制公网暴露）保持 7×24 在线，持续提供路由与配额治理、知识检索浏览、人工审批与异步任务排单（`QUEUED_WAITING_FOR_WORKER`）。
+   - **权威状态与配额属主唯一性**：所有权威业务状态、审计哈希链、项目配额与预算预留账本 **MUST** 由本规范第 2.2 节明确的唯一属主（共享基础设施与配额归 `ai-engineering-hub`，个人知识数据面与外发策略归 `ai-kb-infra`）在权威控制锚点上独占持有，**MUST NEVER** 将 `STATELESS_WORKER` 本地缓存作为权威状态源。
+   - **知识主权、外发守门与零额外付费红线**：`ai-kb-infra` 在云锚点上继续独占治理 `external_ai_policy`（`hub_override_forbidden=true`），`LOCAL_ONLY` 资料在全部本地 PC 离线时 **MUST NOT** 外发至 `cpa-cloud`，Owner 人工审核唯一性保持不变；云锚点 **MUST** 运行在已授权零额外付费资源边界内并实施容器日志轮转与磁盘高水位硬阻断。
+2. **无状态算力节点租约、心跳与超时幂等恢复契约 (`STATELESS_WORKER`)**：
+   - 重型模型权重（如本地 `Ollama` 模型库）、GPU 推理/多模态/OCR 与批量切片向量化保留在按需在线的 `STATELESS_WORKER` 节点执行；低配终端可作为零后端纯浏览器使用端接入。
+   - Worker 认领任务 **MUST** 采用有界短租约（如 `lease_ttl_seconds=60`）+ 周期心跳续期（如 `heartbeat_interval_seconds=20`）+ 单调租约围栏代次（Lease Fencing Epoch）+ 本地持久化 `Outbox` 与 `task_run_id` / `settlement_key` 端到端幂等结算。
+   - 当 Worker 合盖休眠、断网失联或触发热点流量硬熔断时，过期租约由控制锚点自动安全回收并重排或终止，迟到的过期租约回包 **MUST** 被幂等拒绝或去重，**严禁导致重复业务执行、重复扣减配额/计费、悬挂未结预留额度或任务永久挂起**。
+   - 算力 PC 永久退役重置前，**MUST** 执行退役门禁核验（所有仓库分支/Worktree 无未推送提交、`Outbox` 排空、3-2-1 加密备份哈希校验通过、吊销该节点 Worker 凭证）。
+
+### 7.3 双 PC `Local CPA` 当前默认拓扑退役与四层拓扑兼容区分契约
+
+为彻底消除多台间歇在线 PC 共用 `cpa-local` 引发的 OAuth 刷新互踢与关机断供问题，依据 Owner `2026-12-20` 拓扑交接，**必须严格区分以下四层拓扑语义**，严禁混淆或删除历史事实：
+
+1. **第一层 — 历史已发布版本拓扑（`v3.2.0`–`v3.2.2` `HISTORICAL_RELEASED_TOPOLOGY`）**：
+   - `v3.2.0` 至 `v3.2.2` 记录的是单机本地闭环所有权交接基线（`cpa-local` `http://127.0.0.1:18117`、`cpa-cloud` `https://cpa.in.ecarx.eu.org/v1`、`ollama` `http://127.0.0.1:11434`、`shared-vault-owner` `127.0.0.1:8443` 归属 `ai-engineering-hub`，永久废弃 `18317`/`18318` Cloud CPA SSH 隧道并兼容无监听清退终态与已核实非 SSH Docker 网桥）。
+   - **严禁删除或篡改**任何 `18117` / `18317` / `18318` 历史迁移条款、切换校验规则、锁定与发布记录（`standards.lock.json` 中的 `v3.2.0`–`v3.2.2`、`docs/release-evidence/v3.2.2.json`、`docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md`、`deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md`）及已发布 Git Tag。
+2. **第二层 — 迁移与向后兼容契约（`MIGRATION_COMPATIBILITY`）**：
+   - 既有 `v3.2.x` 合规快照、`schemas/shared-infra-ownership-transition.schema.json` 及仍采用单机 `LOCAL_WSL` 的兼容部署记录保持 100% 有效，不因默认拓扑演进而失效。
+   - 在任何显式启用 `cpa-local` 的兼容拓扑中，其唯一权威属主仍为 `ai-engineering-hub`（严禁回退给 `ai-kb-infra`），且若多节点并存仍须受 Hub 全局单活跃 OAuth 刷新租约保护。
+3. **第三层 — 当前候选默认拓扑（`CURRENT_CANDIDATE_DEFAULT_TOPOLOGY`，Owner `2026-12-20` 交接）**：
+   - **双 PC `Local CPA` 默认退役**：在当前分布式候选默认拓扑中，双 PC 上的 `cpa-local`（`18117`）标记为退役停用（复用 `desired_state: "RETIRED"`），在线代理由 7×24 常驻 **Cloud CPA**（当前部署实例为 `https://cpa.in.ecarx.eu.org/v1`，`PRIVATE_DIRECT_HTTPS`）统一承担。
+   - **`Ollama` 与其他无状态 Worker 不退役**：`cpa-local` 的默认退役 **MUST NOT** 被推广为淘汰本地 `Ollama`（`11434`）或其他 `STATELESS_WORKER` 算力角色；PC 端 `Ollama` 与本地重算力 Worker 继续作为按需零边际成本推理与批处理主力。
+4. **第四层 — 通用规范允许拓扑（`GENERAL_ALLOWED_TOPOLOGIES`）**：
+   - 作为跨工程通用规范，本标准同时允许受控 `LOCAL_WSL` 单机拓扑与 `CLOUD_CONTROL_ANCHOR` + `STATELESS_WORKER` 分布式私网拓扑。
+   - **禁止硬编码唯一消费地址**：`https://cpa.in.ecarx.eu.org/v1` 与 `OCI-161` 仅为当前平台实例事实，通用规范与校验器 **MUST NOT** 将该 URL 硬编码为所有消费端工程或未来环境唯一合法的推理地址（具体端点由各工程受控 `STD-001` 清单与 `STD-003` 端点注册表在受认证私网/HTTPS 边界内声明，但 `18317`/`18318` 历史 SSH 隧道永久禁止恢复）。
