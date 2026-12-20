@@ -2,10 +2,10 @@ schema_version: "1.3.0"
 
 standards:
   repository: "xiefeifeihu/AI-Engineering-Standards"
-  version: "3.2.2"
-  tag: "v3.2.2"
-  tag_object_sha: "2586c2f2a7eced61d52f03f5084c8a616b5da5ee"
-  peeled_commit: "badff33154eab0c3ad32f6fe5f83aff3c3c79624"
+  version: "3.3.0"
+  tag: "v3.3.0"
+  tag_object_sha: "2bc9479fe21ad57e82aab62fe2dd1afa12543afc"
+  peeled_commit: "a15506eebc20f828a8d11d5a278806c729791641"
   lock_file: "standards.lock.json"
 
 project:

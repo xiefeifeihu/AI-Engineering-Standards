@@ -1,14 +1,14 @@
 {
   "schema_version": "1.0.0",
   "repository": "xiefeifeihu/AI-Engineering-Standards",
-  "version": "3.2.2",
-  "tag": "v3.2.2",
-  "tag_object_sha": "2586c2f2a7eced61d52f03f5084c8a616b5da5ee",
-  "peeled_commit": "badff33154eab0c3ad32f6fe5f83aff3c3c79624",
-  "locked_at": "2026-12-17T13:41:08Z",
-  "lock_reason": "v3.2.2 补丁版本正式签发，main CI Run 50064246139 双平台各 406 项测试全绿，官方工作流作业 154349853782 自动签发附注 Tag v3.2.2 (PERSONAL_LOCAL)。",
-  "approval_evidence_ref": "docs/release-evidence/v3.2.2.json",
-  "ci_run_id": "50064246139",
+  "version": "3.3.0",
+  "tag": "v3.3.0",
+  "tag_object_sha": "2bc9479fe21ad57e82aab62fe2dd1afa12543afc",
+  "peeled_commit": "a15506eebc20f828a8d11d5a278806c729791641",
+  "locked_at": "2026-12-20T13:23:15Z",
+  "lock_reason": "v3.3.0 小版本非破坏性整合发布正式签发，main CI Run 50629065020 双平台各 474 项测试全绿，官方工作流作业 156228675086 自动签发附注 Tag v3.3.0 (PERSONAL_LOCAL)。",
+  "approval_evidence_ref": "docs/release-evidence/v3.3.0.json",
+  "ci_run_id": "50629065020",
   "ci_verification_status": "PASS",
   "previous_locks": [
     {
@@ -100,6 +100,18 @@
       "approval_evidence_ref": "docs/DECISION-RECORD.md#D13",
       "ci_run_id": null,
       "ci_verification_status": "NOT_VERIFIABLE"
+    },
+    {
+      "repository": "xiefeifeihu/AI-Engineering-Standards",
+      "version": "3.2.2",
+      "tag": "v3.2.2",
+      "tag_object_sha": "2586c2f2a7eced61d52f03f5084c8a616b5da5ee",
+      "peeled_commit": "badff33154eab0c3ad32f6fe5f83aff3c3c79624",
+      "locked_at": "2026-12-17T13:41:08Z",
+      "lock_reason": "v3.2.2 补丁版本正式签发，main CI Run 50064246139 双平台各 406 项测试全绿，官方工作流作业 154349853782 自动签发附注 Tag v3.2.2 (PERSONAL_LOCAL)。",
+      "approval_evidence_ref": "docs/release-evidence/v3.2.2.json",
+      "ci_run_id": "50064246139",
+      "ci_verification_status": "PASS"
     }
   ]
 }
