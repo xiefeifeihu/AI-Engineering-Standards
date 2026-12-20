@@ -159,6 +159,12 @@ AI-HUB H1 的只读实例（仅供核验，不是其他工程默认值）：v2.1
 - 严禁虚构 `MATCH`（未核验不等于已确认无差异），也严禁因 `FileNotFoundError` 伪造 `DIRTY` / `MISMATCH` 或多个 `BLOCK_MISMATCH`。
 - 消费端可选用正式只读制品 SHA-256 摘要清单、可信构建身份或独立宿主机核验记录（须显式标注 `evidence_source` 与观测时间）进行无 Git 核验；官方只读入口为 `python tools/standards_sync/cli.py runtime-identity --project-root <DIR>`。正式发布与执行门禁依赖真实制品身份时，不得将 `UNVERIFIABLE_NO_GIT` 降级放行。
 
+### 4.6 `v3.3.0` 候选扩展向后兼容与消费端按需启用边界（`Std-030` / `Std-031` / `Std-032` / `Std-033`）
+
+- **`v3.2.x` 既有合法记录 100% 向后兼容**：新增云控制锚点（`CLOUD_CONTROL_ANCHOR`）、无状态算力节点（`STATELESS_WORKER`）、十进制 `500,000,000` 字节/天热点硬熔断（`HOTSPOT_TRAFFIC_GUARD`，由早期候选草案 `524,288,000` MiB 口径统一收紧）、`3-2-1` 公钥加密备份、云锚点八步远端发布回滚（`STD-032 §1.3.3`）与探索式真实用户旅程 Playwright 验收（`STD-015 §6`）均按部署目标、契约版本或能力声明按需启用。纯本地 `LOCAL_WSL` 项目不强制填写云端专属字段，无 Web UI 项目不强制提供 Playwright 旅程证据，无额度账本项目不强制提供配额结算记录，当前默认退役双机 `cpa-local` 的拓扑不强制提供本地 `18117` 在线证明。
+- **禁止借缺失版本字段降级逃避适用门禁**：当消费端工程实际声明或命中 `CLOUD_CONTROL_ANCHOR`、远端发布命令、Web UI 跨机访问、`TIER_2_INFRA_OR_COST` 或无 Git 容器运行态时，`tools/validate_personal_local.py` 与相关 `#/$defs/v330_*` 门禁严格 Fail-Closed，禁止通过省略版本字段、使用 `RELEASE_FAILED_ROLLED_BACK` 冒充发布成功、以候选端口替代正式线上入口或引用模拟测试夹具（`SIMULATED_FIXTURE`）绕过安全校验。
+- **自愿受控锁升级红线**：候选分支（`RELEASE_STATUS=CANDIDATE`）仅供独立 `D2` 审核与兼容性预演；在获得独立审核、Owner 正式批准并由官方 `main` CI 签发正式附注 Tag 之前，任何消费端仓库 **MUST NOT** 修改各自 `standards.lock.json` 锁定未发布候选提交。
+
 ## 5. 每次任务启动与工具调用顺序
 
 在消费工程根目录运行：

@@ -17,6 +17,8 @@
 | `verify_consumer_ci_gate()` | 通过 GitHub Actions API 与原始执行报告核验消费端 CI Job 真实执行结果（防虚假通过与跳过） | 只读核验 |
 | `validate_test_coverage.py` | 测试覆盖与证据契约校验 | 只读 |
 | `validate_two_stage_release.py` | 两阶段发布证据契约校验 | 只读 |
+| `validate_personal_local.py` | `STD-032 §1.3` 个人本机四步记录、分级预授权边界（`TIER_1`/`TIER_2`）、云锚点八步远端发布/不可变回滚点/五态终态（`§1.3.3`）及 `STD-015 §6` 探索式真实用户旅程契约校验（向后兼容 `v3.2.x`） | 只读 |
+| `hotspot_traffic_guard.py` | `STD-032 §1.3.2` 手机热点十进制 `500 MB/天`（`500,000,000` 字节）四重识别（`HOTSPOT_VETO_OVERRIDES_SSID=true`）、原子并发预算状态机与 `3-2-1` 公钥加密灾备 11 项不变量参考策略评估器（`REFERENCE_POLICY_EVALUATOR`） | 评估只读；状态快照仅写入调用方显式传入的沙盒/受控路径 |
 | `validate_shared_infra_cutover.py` | `STD-002 v2.0.0` 共享基础设施切换五层门禁校验（根 Schema、`#/$defs/effective_gate`、多子目录受控边界 F10、F04–F09 用例归属/运行配置/精确不变量与 M4 复用核验、`merge-joint` 跨仓 8+2 只读合并 CLI、批准实体核验与 `18317`/`18318` 监听观测分类） | 校验只读；`merge-joint` 仅写入 `--evidence-root` 内指定的新输出文件（不改原件） |
 | `check-shared-inference.py` | 共享推理端点合规探测及 `18317`/`18318` 监听进程/命令行/回环转发目标严格分类 | 只读 |
 | `cleanup_audit.py` | 工作区与制品清理审计 | 只读审计；不得绕过人工授权删除数据 |

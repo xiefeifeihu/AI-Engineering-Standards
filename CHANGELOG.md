@@ -4,6 +4,26 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 
 ## [Unreleased]
 
+> TARGET_CANDIDATE_VERSION=3.3.0 | RELEASE_STATUS=CANDIDATE | CURRENT_RELEASED_VERSION=3.2.2 | CURRENT_RELEASED_TAG=v3.2.2 | D2_STATUS=PENDING | OWNER_APPROVAL=PENDING | TASK_ID=Std-033-CONSOLIDATE-V330-COLLAB-AND-CLOUD-ANCHOR-RELEASE
+
+### Candidate Consolidation Summary (`v3.3.0` Minor Non-Breaking Extension — Pending ChatGPT D2 Review & Owner Approval)
+
+- **Std-030 切换认证完整性补强 (`F04`–`F11`，来源 `876cdfa` + `9303b51` 完整保留并加固)**：
+  - **监听观测完整性与网桥分类 (`F04` / `F07`, `tools/check-shared-inference.py`, `tools/validate_shared_infra_cutover.py`, `STD-002` §3–§4)**：强制校验 `collected_at`、`collector`、覆盖 `18317`/`18318` 的 `scan_scope`、`collection_status=COMPLETE` 与 `listeners`，严格区分 8 种观测状态（含 `VERIFIED_ZERO_LISTENERS`、`NOT_COLLECTED`、`UNPROVEN_EMPTY_LIST`、`PARTIAL_COLLECTION`、`COLLECTION_FAILED`、`VERIFIED_LEGACY_DOCKER_BRIDGE`、`CONFIRMED_SSH_TUNNEL`、`UNVERIFIED_OR_INVALID_TARGET`）；部分采集中若已观测到 `18317` SSH 隧道或非法转发保持 `FAIL` 不降级；拦截已退役 `18318 -> 18317` 转发，兼容无监听清退终态。
+  - **跨仓 `8+2` 追加式联合证据与多子目录受控边界 (`F05` / `F06` / `F08` / `F10`)**：支持 Hub 8 项与 AI-KB `T02`/`T04` 独立来源只读汇总（`merge-joint`），允许跨仓不同 Commit 与执行时间，保留原始 `NOT_FOUND` 且强制 `retroactive_backfill_claimed=false`，禁止重复 `case_id` 覆盖或 `result`/`status` 矛盾，强制受控任务级用例归属清单、`runtime_config` 纪元兼容性、规范化 SHA-256 摘要分类、防符号链接/NTFS Junction 逃逸及 Owner 批准实体核验。
+  - **正式组件不变量级别与精简无 Git 容器运行身份 (`F09` / `F11`, `tools/standards_sync/core.py`, `STD-012` §3, `STD-031` §5.2)**：严格区分 `BASIC_REACHABILITY`（如 TCP 连通、`systemd active`、CPA `401`、Ollama `/api/tags 200`）与 `FORMAL_INVARIANT_VERIFICATION`（Vault `mtls` + `monotonic_revocation` + `audit_append_only` 正向证明，零生产秘密入库）；在无 `git` CLI 的精简容器中诚实区分 Git 已验证、受信任构建制品摘要/构建元数据验证、`UNVERIFIABLE_NO_GIT`（`CONTAINER_GIT_UNAVAILABLE`，`release_gate_satisfied=false`）、提交不匹配与元数据缺失/冲突；AI-KB 候选提案继续保持 `CANDIDATE` / `PROPOSED` 状态。
+- **Std-031 多 AI 协作治理、单写者规则与分级预授权发布 (`c4ecf11`, `STD-032` §1.3.1, `STD-034` §17, `AGENTS.md`/`CLAUDE.md`/`GEMINI.md`)**：
+  - 固化 Owner 唯一正式批准权、多智能体并行协调器单写者规则（`@coordinator` / `COORDINATOR_SINGLE_WRITER`）、标准 8 行会话任务头（`TASK_ID`、`CHANGE_TIER`、`AUTO_RELEASE_ON_VERIFY_PASS`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`、`RECEIPT_REQUIRED`、`RECEIPT_FORMAT`、`RETURN_TO_MAINLINE`）与自然语言缺省安全兜底（默认 `AUTO_RELEASE_ON_VERIFY_PASS=false`，涉基础设施/跨仓/破坏性/付费/正式 Tag 自动升档 `TIER_2_INFRA_OR_COST`）。
+  - 区分 `TIER_1_APP_PATCH` 条件预授权连续发布与 `TIER_2_INFRA_OR_COST` 强制两步制；统一 `COMPACT_5_FACTS` 五事实回执；严格隔离 `D2` 独立评审与 Owner 批准（禁止测试合成夹具冒充正式审批）；明确 `STD-032` §1.3 日常 `PERSONAL_LOCAL` 优先免除 12 阶段与七组重仪式。
+- **Std-032 分布式云控制锚点、Local CPA 默认拓扑退役、十进制 `500 MB/天` 热点硬熔断与 3-2-1 加密备份 (`bed6265` 整合补强, `STD-002` §7, `STD-012` §4, `STD-032` §1.3.2, `tools/hotspot_traffic_guard.py`)**：
+  - **正交解耦与双 PC Local CPA 默认退役**：`release_profile=PERSONAL_LOCAL` 与 `deployment_target`（`LOCAL_WSL` | `CLOUD_CONTROL_ANCHOR`）、`compute_role`（`CONTROL_PLANE` | `STATELESS_WORKER`）及 `network_cost_mode`（`UNMETERED` | `METERED_HOTSPOT`）正交解耦；记录 Owner `2026-12-20` 拓扑交接中 `OCI-161` 为当前部署实例及双 PC `cpa-local` 默认退役（`desired_state: RETIRED`，统一由 7×24 Cloud CPA 当前实例 `https://cpa.in.ecarx.eu.org/v1` 服务，保留四层拓扑兼容与 `v3.2.0`–`v3.2.2` 历史事实，不硬编码为唯一合法地址；保持 Hub/AI-KB `hub_override_forbidden=true` 与独立 Vault `127.0.0.1:8443` 回环 mTLS）。
+  - **十进制 `500 MB/天` 热点硬熔断与单位口径说明 (`524288000 -> 500000000`)**：将早期未发布候选分支 `bed6265` 中的二进制 `500 * 1024 * 1024 = 524,288,000` 字节（`500 MiB`）统一收紧为十进制 **`HOTSPOT_DAILY_CAP_BYTES = 500,000,000` 字节（`500 MB/天`）** 与 **`80%` 预警 `400,000,000` 字节**（不触碰历史已发布定义）；保留 `HOTSPOT_VETO_OVERRIDES_SSID=true` 与四重识别规则（未知网络/缺失遥测 Fail-Closed），实现北京时间（`UTC+8`）双向流量、原子并发预算预留、分块中途重检暂停、SHA-256 快照重启持久化、负值/回退/跨日/网络切换零误放行及 `REFERENCE_POLICY_EVALUATOR` 职责边界说明。
+  - **3-2-1 公钥加密备份与恢复 11 项不变量**：补齐 3 副本、2 独立介质/故障域、`>= 1` 异地副本、离线/隔离副本适用性、受控公钥加密、私钥零同域无保护存放且零云端常驻、摘要/时间/范围/恢复身份记录、隔离恢复演练验证（`backup_generation_status=PASS != restore_verification_status=PASS`）及热点 `0 B` 护栏。
+- **Std-033 `PERSONAL_LOCAL` 云锚点远端发布回滚、探索式真实用户旅程验收与 `v3.2.x` 兼容保障 (`STD-032` §1.3.3, `STD-015` §6, `STD-031` §5.3, `tools/validate_personal_local.py`)**：
+  - **云锚点八步远端发布与五态终态 (`STD-032` §1.3.3)**：定义 8 步最小发布链、7 字段不可变发布身份（拒绝裸 `:latest`/`:prev`）、单写者发布互斥锁、受控私网与强制主机身份校验（禁止 `StrictHostKeyChecking=no`）、诚实切流影响声明、5 要素可核验回滚点、数据库不可逆迁移护栏、线上真实入口验收铁律及 5 类终态严格区分（`RELEASE_FAILED_ROLLED_BACK` 回滚成功严禁冒充 `RELEASE_SUCCEEDED`）。
+  - **探索式真实用户旅程 Playwright 验收 (`STD-015` §6)**：要求从真实可见 UI 入口出发（API 仅限前置准备与独立复核）、验证业务终态与刷新持久化/幂等、**零假离线卡片**（`ONLINE`/`OFFLINE`/`UNKNOWN`/`STALE`/`UNAUTHORIZED` 附观测主体/时间/来源）、**零跨机回环死链**（区分远程服务端错误 `127.0.0.1`/`localhost`/`::1` 与本机回环 mTLS/本地 Agent 合法语义）、**零未收口挂起配额**、12 类风险探索反例（无相关能力可附据标记 `NOT_APPLICABLE`）、零未授权付费安全生产验收及 8 字段最小脱敏证据。
+  - **`v3.3.0` Minor 非破坏性兼容与待执行正式签发清单**：`v3.2.x` 既有合法记录 100% 原样通过，同时拦截省略版本字段的门禁降级绕过。当前保持 `VERSION=3.2.2`、`standards.lock.json` 与 `v3.2.0`/`v3.2.1`/`v3.2.2` 历史附注 Tag 不变；待 ChatGPT `D2` 独立评审通过且 Owner 正式批准后，再执行正式发版动作（推进 `VERSION` 至 `3.3.0`、将 `[Unreleased]` 晋升为 `[3.3.0]`、合入 `main` 触发双平台 Main CI 自动签发 `v3.3.0` 附注 Tag、收口 `docs/release-evidence/v3.3.0.json` 与自锁及下游自愿升级）。
+
 ## [3.2.2] - 2026-12-17
 
 > RELEASE_STATUS=RELEASED | VERSION=3.2.2 | TAG=v3.2.2 | PEELED_COMMIT=badff33154eab0c3ad32f6fe5f83aff3c3c79624 | TAG_OBJECT_SHA=2586c2f2a7eced61d52f03f5084c8a616b5da5ee | MAIN_CI=PASS (Run 50064246139, 406 tests per platform, Tag Publish Job 154349853782 PASS) | RELEASE_PROFILE=PERSONAL_LOCAL

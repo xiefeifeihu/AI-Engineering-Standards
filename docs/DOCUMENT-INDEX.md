@@ -14,7 +14,7 @@ supersedes: null
 change_summary: "区分共享设施契约签发、文档审批与运行交接。"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: true
-content_sha256: "sha256:5d70ea2c3764b72d8894afe17e68aa71a6ad4cb143bc62cb6aff88f21f6b6744"
+content_sha256: "sha256:1a8a1633afbaf5d7c1dd746c123fa10305dc4e6da18e162b80404d6e2523b226"
 ---
 
 > **Std-030 发布后核对**　`v3.2.0` 已签发，主线[自锁](../standards.lock.json)记录 `DECISION-STD=APPROVED_CONDITIONAL`。D13 文档仍在审核，条件批准不能替代切换所需的 `OWNER_APPROVED`。基线与交接中的旧候选描述须待完整发布凭证补齐后重新生成。
@@ -35,7 +35,7 @@ content_sha256: "sha256:5d70ea2c3764b72d8894afe17e68aa71a6ad4cb143bc62cb6aff88f2
 | 1 | `DOCUMENT_INDEX` | [`docs/DOCUMENT-INDEX.md`](./DOCUMENT-INDEX.md) | `DOC-STANDARDS-DOCUMENT-INDEX` | `IN_REVIEW` | 全库文档集合总入口、适用性声明与归档导航 |
 | 2 | `ENGINEERING_BASELINE` | [`docs/当前权威基线.md`](./当前权威基线.md) | `DOC-AI-ENGINEERING-STANDARDS-ENGINEERING-BASELINE-001` | `IN_REVIEW` | 11 类正式文档与 10 类实时工程事实自动生成综合视图 |
 | 3 | `PROJECT_BLUEPRINT` | [`docs/PROJECT-BLUEPRINT.md`](./PROJECT-BLUEPRINT.md) | `DOC-STANDARDS-PROJECT-BLUEPRINT` | `IN_REVIEW` | 跨工程规范权威源顶层愿景、仓库边界与阶段演进蓝图 |
-| 4 | `PRODUCT_BASELINE` | [`docs/PRODUCT-BASELINE.md`](./PRODUCT-BASELINE.md) | `DOC-STANDARDS-PRODUCT-BASELINE` | `IN_REVIEW` | `STD-001` 至 `STD-035` 规范族、30 个 Schema 与官方工具能力基线 |
+| 4 | `PRODUCT_BASELINE` | [`docs/PRODUCT-BASELINE.md`](./PRODUCT-BASELINE.md) | `DOC-STANDARDS-PRODUCT-BASELINE` | `IN_REVIEW` | `STD-001` 至 `STD-035` 规范族、33 个 Schema 与官方工具能力基线 |
 | 5 | `SYSTEM_ARCHITECTURE` | [`docs/SYSTEM-ARCHITECTURE.md`](./SYSTEM-ARCHITECTURE.md) | `DOC-STANDARDS-SYSTEM-ARCHITECTURE` | `IN_REVIEW` | 唯一规范权威源架构、四库单向依赖拓扑与变更同步边界 |
 | 6 | `TECHNICAL_DESIGN` | [`docs/TECHNICAL-DESIGN.md`](./TECHNICAL-DESIGN.md) | `DOC-STANDARDS-TECHNICAL-DESIGN` | `IN_REVIEW` | Schema 校验引擎、17 项文档集合校验器、基线生成器与 `standards_sync` 设计 |
 | 7 | `API_CONTRACT` | [`docs/API-CONTRACT.md`](./API-CONTRACT.md) | `DOC-STANDARDS-API-CONTRACT` | `IN_REVIEW` | CLI 子命令契约、JSON Schema 契约与审批证据数据结构契约 |
@@ -73,6 +73,7 @@ content_sha256: "sha256:5d70ea2c3764b72d8894afe17e68aa71a6ad4cb143bc62cb6aff88f2
 
 ## 2. 补充规范、发布证据、接入协议与迁移资料（`primary_entrypoint: false`）
 
+- [v3.2.2 正式发布凭证](./release-evidence/v3.2.2.json) · 主线运行 `50064246139`，双平台各 406 项通过，附注标签 `v3.2.2`（`2586c2f2a7eced61d52f03f5084c8a616b5da5ee` -> `badff33154eab0c3ad32f6fe5f83aff3c3c79624`）。
 - [个人本机四步发布](../standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) · [智能体分流规则](../standards/00-governance/STD-034-coding-agent-execution-governance.md) · [本地记录校验](../tools/validate_personal_local.py)。适用版本 v3.1.0，状态 RELEASED。
 - [v3.1.0 正式发布凭证](./release-evidence/v3.1.0.json) · 主线运行 49231914822，双平台各 382 项通过。
 - [`docs/release-evidence/v3.0.2.json`](./release-evidence/v3.0.2.json)：Standards `v3.0.2` 正式发布凭证（PR #16 合并，HEAD `ba39c93b4818e54b95b27e2c6565e36b3d676f0e`，Merge Commit `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`，Main CI Run `45559795518` 双平台 359/359 全绿，Tag Publish Job `139026054533` PASS，Tag Object `56578f1b790ea4356cb671cdf1e3348cbd85f9ca` / Peeled `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`；PR #15 已按 `CLOSED / SUPERSEDED / NOT_MERGED` 关闭）。
