@@ -127,7 +127,7 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 
 ## 2. 12 阶段标准发布生命周期 (12-Stage Release Lifecycle)
 
-AI 平台所有受管工程仓库在执行生产版本发布时 **MUST** 完整覆盖以下 12 个标准阶段，并遵循严格的时序因果律：
+除显式采用 §1.3 默认 `PERSONAL_LOCAL` 本地四步及 §1.3.1 分级预授权日常发布的场景（按 §1.3 适用优先级免除 12 阶段与七组门禁仪式）外，AI 平台受管工程仓库在执行 `HIGH_ASSURANCE`、`MAINTAINER_RELEASE` 或显式启用旧版完整契约的生产版本发布时 **MUST** 完整覆盖以下 12 个标准阶段，并遵循严格的时序因果律：
 
 ```text
 SOURCE ──► DEV_TEST ──► SECURITY_SCAN ──► BUILD ──► PACKAGE ──► PUBLISH ──► RELEASE_APPROVAL ──► DEPLOY ──► RUNTIME_VERIFY ──► SMOKE_TEST ──► PRODUCTION_RELEASE ──► TAG
@@ -154,7 +154,7 @@ SOURCE ──► DEV_TEST ──► SECURITY_SCAN ──► BUILD ──► PACK
 ### 2.1 阶段执行形式：HIGH_ASSURANCE 12 阶段与旧版 PERSONAL_LOCAL 7 组逻辑门禁
 
 1. **HIGH_ASSURANCE 严格 12 阶段**：必须按标准时序因果律依次执行 12 个独立物理阶段。
-2. **PERSONAL_LOCAL 7 组逻辑门禁 (7 Logical Gate Groups)**：允许将 12 阶段合并为 7 组可追溯的逻辑核验门禁，不需要为生成报告而模拟 12 个独立物理进程；签名独立性只适用于显式选择的签名模式，不能移植为本机所有者交互模式的前置条件：
+2. **旧版兼容 PERSONAL_LOCAL 7 组逻辑门禁 (7 Logical Gate Groups，仅显式保留旧版契约时适用；默认 `PERSONAL_LOCAL` 按 §1.3 四步与 §1.3.1 执行)**：允许将 12 阶段合并为 7 组可追溯的逻辑核验门禁，不需要为生成报告而模拟 12 个独立物理进程；签名独立性只适用于显式选择的签名模式，不能移植为本机所有者交互模式的前置条件：
    - **`G1 SOURCE_AND_POLICY`**（源与策略核验）：核验分支、完整 Commit、工作区干净、ReleaseProfile 与合规策略。
    - **`G2 TEST_AND_SECURITY`**（测试与安全扫描）：真实执行单元/契约/集成测试及 Playwright 浏览器验收，执行零密钥扫描。
    - **`G3 BUILD_AND_PUBLISH`**（构建与远端同步）：生成不可变构建元数据，固化镜像 SHA/Digest，严格验证 `LOCAL_HEAD == REMOTE_HEAD`。
@@ -235,7 +235,7 @@ SOURCE ──► DEV_TEST ──► SECURITY_SCAN ──► BUILD ──► PACK
 3. **`PERSONAL_LOCAL + AUTO_AFTER_GREEN`**：该模式不需要逐次人工点击，但必须预先在受信策略中显式启用，并由受控本地执行器逐项核验 §1.3 的 **全部 10 项** 门禁的真实外部证据（包括精确 Commit 已同步并固定在远端 main、当前 main 对应的远端 CI、真实测试输出、密钥扫描、制品身份、隔离恢复、上一稳定版本回滚、受控执行器和部署后健康/冒烟）。单个布尔字段或自填的 `PASS` 不构成证据。无 UI 变化时 Playwright 可记录 `NOT_APPLICABLE`，但必须有实际 diff 与适用性判定原始证据；没有数据库的工程必须证明可写状态盘点和应恢复资产，不得假绿。非 WSL 部署可以用经过授权、隔离且可审计的同等本地执行器满足第九门禁，不能直接跳过。满足后记录 `AUTO_AFTER_GREEN_VERIFIED`；任一必要证据缺失即 BLOCK。
 4. **`MAINTAINER_RELEASE`**：通过受认证的 Maintainer/Environment 审查机制确定授权，不允许把个人本地自动放行策略映射到团队发布。执行器必须验证受信身份与仓库授权权限。
 5. **`HIGH_ASSURANCE`**：严格沿用独立审批身份、认证 GitHub Environment 审批或 §4.4 受保护硬件/独立账号密钥模式，MUST 验证 Required Reviewers、防自审、受保护分支、审批签名及独立信任边界（按选择模式适用），不可降级。
-6. **远端 CI 与一次性防重放**：所有模式均必须从受信远端 GitHub API 校验目标 main Commit 与对应远端 CI、仓库权限及已配置分支保护，不要求查询 PR；在本机受控执行器中核验一次性任务账本。历史证据可作为诊断参考，但不能充当新目标版本的 Live 验收。不可核验则报告 `NOT_VERIFIABLE` 并阻断生产裁决。
+6. **远端 CI 与一次性防重放**：上述 §4.0 旧版个人契约与团队/高保障审批模式（不含 §1.3 默认 `PERSONAL_LOCAL` 本地四步及 §1.3.1 分级预授权日常发布）均必须从受信远端 GitHub API 校验目标 main Commit 与对应远端 CI、仓库权限及已配置分支保护，不要求查询 PR；在本机受控执行器中核验一次性任务账本。历史证据可作为诊断参考，但不能充当新目标版本的 Live 验收。不可核验则报告 `NOT_VERIFIABLE` 并阻断生产裁决。
 
 ### 4.4 受保护本地密钥审批配置 (LOCAL_AUTHORIZED_KEY)
 

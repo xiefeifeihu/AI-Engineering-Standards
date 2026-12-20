@@ -5625,13 +5625,31 @@ def resolve_runtime_standards_identity(
 
     # Helper to verify trusted build identity record (baked into container build metadata)
     def _try_trusted_build_identity() -> bool:
-        if not isinstance(trusted_build_identity, dict):
+        if trusted_build_identity is None:
             return False
+        if not isinstance(trusted_build_identity, dict):
+            result["standards_source"] = "TRUSTED_BUILD_IDENTITY"
+            result["standards_actual_commit"] = "UNVERIFIED"
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "INVALID_TRUSTED_BUILD_IDENTITY"
+            result["worktree_relation"] = "UNKNOWN"
+            result["drift_verification_status"] = "UNKNOWN"
+            result["release_gate_satisfied"] = False
+            result["errors"].append("INVALID_TRUSTED_BUILD_IDENTITY: expected dict")
+            return True
         b_commit = str(trusted_build_identity.get("standards_commit") or trusted_build_identity.get("commit_sha") or "").strip()
         b_source = str(trusted_build_identity.get("source") or "TRUSTED_BUILD_IDENTITY").strip()
         b_verified = trusted_build_identity.get("integrity_verified") is True
         if not re.fullmatch(r"[0-9a-f]{40}", b_commit) or not b_verified:
-            return False
+            result["standards_source"] = b_source
+            result["standards_actual_commit"] = "UNVERIFIED"
+            result["standards_verification_status"] = "UNVERIFIABLE_NO_GIT" if git_unavailable else "NOT_VERIFIABLE"
+            result["standards_verification_reason"] = "UNVERIFIED_OR_INCOMPLETE_BUILD_IDENTITY"
+            result["worktree_relation"] = "UNKNOWN"
+            result["drift_verification_status"] = "UNKNOWN"
+            result["release_gate_satisfied"] = False
+            result["errors"].append("UNVERIFIED_OR_INCOMPLETE_BUILD_IDENTITY")
+            return True
         result["standards_source"] = b_source
         result["standards_actual_commit"] = b_commit
         if b_commit == locked_commit:
@@ -5647,6 +5665,36 @@ def resolve_runtime_standards_identity(
             result["drift_verification_status"] = "MISMATCH"
             result["release_gate_satisfied"] = False
         return True
+
+    def _check_conflicting_trusted_metadata() -> bool:
+        if trusted_artifact_manifest is None or trusted_build_identity is None:
+            return False
+        if not isinstance(trusted_artifact_manifest, dict) or not isinstance(trusted_build_identity, dict):
+            result["standards_source"] = "CONFLICTING_TRUSTED_METADATA"
+            result["standards_actual_commit"] = "UNVERIFIED"
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "CONFLICTING_OR_INVALID_TRUSTED_METADATA"
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+            result["errors"].append("CONFLICTING_OR_INVALID_TRUSTED_METADATA")
+            return True
+        m_commit = str(trusted_artifact_manifest.get("commit_sha") or "").strip()
+        b_commit = str(trusted_build_identity.get("standards_commit") or trusted_build_identity.get("commit_sha") or "").strip()
+        b_verified = trusted_build_identity.get("integrity_verified") is True
+        if not re.fullmatch(r"[0-9a-f]{40}", m_commit) or not re.fullmatch(r"[0-9a-f]{40}", b_commit) or not b_verified or m_commit != b_commit:
+            result["standards_source"] = "CONFLICTING_TRUSTED_METADATA"
+            result["standards_actual_commit"] = "UNVERIFIED"
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = "CONFLICTING_TRUSTED_IDENTITY_METADATA"
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+            result["errors"].append(
+                f"CONFLICTING_TRUSTED_IDENTITY_METADATA: artifact_commit={m_commit!r}, build_commit={b_commit!r}, integrity_verified={b_verified!r}"
+            )
+            return True
+        return False
 
     # Primary path: inspect mounted Standards repository via Git CLI when available
     git_unavailable = False
@@ -5703,6 +5751,8 @@ def resolve_runtime_standards_identity(
             git_unavailable = True
 
     # Git unavailable or non-.git read-only mount: evaluate trusted non-Git alternatives first
+    if _check_conflicting_trusted_metadata():
+        return result
     if _try_trusted_artifact_manifest():
         return result
     if _try_trusted_build_identity():

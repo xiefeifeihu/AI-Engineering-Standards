@@ -19,6 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STD_032_PATH = ROOT / "standards" / "13-git-release" / "STD-032-release-engineering-contract.md"
 STD_034_PATH = ROOT / "standards" / "00-governance" / "STD-034-coding-agent-execution-governance.md"
+AGENTS_PATH = ROOT / "AGENTS.md"
+CLAUDE_PATH = ROOT / "CLAUDE.md"
 GEMINI_PATH = ROOT / "GEMINI.md"
 VERSION_PATH = ROOT / "VERSION"
 LOCK_PATH = ROOT / "standards.lock.json"
@@ -158,6 +160,8 @@ class TestStd031MultiAiCollaborationContract(unittest.TestCase):
     def setUp(self) -> None:
         self.std032_text = STD_032_PATH.read_text(encoding="utf-8")
         self.std034_text = STD_034_PATH.read_text(encoding="utf-8")
+        self.agents_text = AGENTS_PATH.read_text(encoding="utf-8")
+        self.claude_text = CLAUDE_PATH.read_text(encoding="utf-8")
         self.gemini_text = GEMINI_PATH.read_text(encoding="utf-8")
 
     def test_std032_tiered_preauthorized_release_clauses(self) -> None:
@@ -353,6 +357,72 @@ class TestStd031MultiAiCollaborationContract(unittest.TestCase):
                 bad_receipt[missing_key] = ""
                 errors = validate_compact_5_facts_receipt(bad_receipt)
                 self.assertEqual(errors, [f"MISSING_OR_EMPTY:{missing_key}"])
+
+    def test_agents_claude_gemini_cross_entrypoint_consistency_and_guidance_hygiene(self) -> None:
+        from tools.standards_sync.core import scan_consumer_guidance_files
+
+        # 1. Consumer guidance scan must pass with zero hardcoded version/SHA/machine-path findings
+        scan_report = scan_consumer_guidance_files(ROOT)
+        self.assertEqual(scan_report["missing"], [])
+        self.assertEqual(scan_report["hardcoded"], [], scan_report["findings"])
+        self.assertEqual(scan_report["findings"], [])
+
+        # 2. Coordinator single-writer rule, Owner sole approval, tiered pre-auth, and COMPACT_5_FACTS across entrypoints
+        for label, txt in (
+            ("STD-034", self.std034_text),
+            ("AGENTS.md", self.agents_text),
+            ("CLAUDE.md", self.claude_text),
+            ("GEMINI.md", self.gemini_text),
+        ):
+            with self.subTest(entrypoint=label):
+                self.assertIn("TIER_1_APP_PATCH", txt if label != "STD-034" else self.std034_text)
+                self.assertIn("COMPACT_5_FACTS", txt)
+                self.assertIn("@coordinator", txt)
+                self.assertIn("Owner", txt)
+
+        for key in REQUIRED_HEADER_KEYS:
+            with self.subTest(agents_header_key=key):
+                self.assertIn(key, self.agents_text)
+
+        for fact in COMPACT_5_FACTS_KEYS:
+            with self.subTest(agents_fact=fact):
+                self.assertIn(fact, self.agents_text)
+
+    def test_d2_owner_independence_and_zero_forged_or_fixture_approvals_in_governance_docs(self) -> None:
+        # Synthetic approval signer tokens must NEVER leak into non-test tracked governance documents
+        for folder in (ROOT / "docs", ROOT / "standards", ROOT / "templates"):
+            for p in sorted(folder.rglob("*")):
+                if not p.is_file() or p.suffix not in (".md", ".json", ".yaml", ".yml"):
+                    continue
+                if p == STD_034_PATH:
+                    # STD-034 §17.2 explicitly mentions `isolated-test-signer` in a MUST NOT prohibition clause
+                    continue
+                txt = p.read_text(encoding="utf-8", errors="replace")
+                self.assertNotIn("isolated-test-signer", txt, f"Synthetic test fixture leaked into {p}")
+
+        # Candidate proposals and formal docs with YAML frontmatter must not forge OWNER_APPROVED / AI_APPROVED
+        for doc_path in sorted((ROOT / "docs").rglob("*.md")):
+            txt = doc_path.read_text(encoding="utf-8")
+            if txt.startswith("---\n"):
+                fm_end = txt.find("\n---\n", 4)
+                if fm_end > 0:
+                    frontmatter = txt[4:fm_end]
+                    self.assertNotIn('approval_status: "OWNER_APPROVED"', frontmatter, f"Forged OWNER_APPROVED in {doc_path}")
+                    self.assertNotIn('approval_status: "AI_APPROVED"', frontmatter, f"Forged AI_APPROVED in {doc_path}")
+                    self.assertNotIn('approval_status: "HUMAN_ACCEPTED"', frontmatter, f"Forged HUMAN_ACCEPTED in {doc_path}")
+
+    def test_zero_conflicting_legacy_12_stage_ceremony_against_personal_local(self) -> None:
+        # Unqualified mandate requiring all repos/modes to execute 12 stages or remote CI must not remain in STD-032
+        self.assertNotIn(
+            "AI 平台所有受管工程仓库在执行生产版本发布时 **MUST** 完整覆盖以下 12 个标准阶段",
+            self.std032_text,
+        )
+        self.assertNotIn(
+            "所有模式均必须从受信远端 GitHub API 校验目标 main Commit 与对应远端 CI",
+            self.std032_text,
+        )
+        self.assertIn("按 §1.3 适用优先级免除 12 阶段与七组门禁仪式", self.std032_text)
+        self.assertIn("12 阶段完整发布流水线与日常验收包要求不适用", self.agents_text)
 
 
 if __name__ == "__main__":

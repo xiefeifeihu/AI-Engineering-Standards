@@ -264,8 +264,9 @@ LOCAL_HEAD == REMOTE_HEAD == TAG_COMMIT == BUILD_COMMIT == LIVE_COMMIT
    - **严格禁令**：**MUST NOT** 在缺乏本机/目标运行环境实测验证的条件下盲目推送半成品代码、凭臆测编造偏移/文件路径/测试输出或替代运行验证宣称生产可用；**MUST NOT** 代替 Owner 批准 `TIER_2_INFRA_OR_COST` 或 `OWNER_MANDATORY` 决策。
 2. **本地执行 Agent 角色（如 Antigravity / Codex / Claude Code）**：
    - **核心职责**：负责只读现网与仓库基线溯源、编码与测试实现、Windows/WSL/Playwright 全量真实本地验证、以及严格位于授权范围内的本地发布（含满足 `STD-032 §1.3.1` 条件的 `TIER_1_APP_PATCH` 条件预授权连续发布与失败自动回滚）。
-   - **严格禁令**：**MUST NOT** 越出 `WORK_SCOPE` 或修改 `FORBIDDEN_TOUCH` 所列仓库/路径/不可变 Tag；**MUST NOT** 自批 `AI_APPROVED`、`OWNER_APPROVED`、`HUMAN_ACCEPTED`；**MUST NOT** 对 `TIER_2_INFRA_OR_COST` 跳过 Owner 单独审批直接实施生产切换。
-3. **所有者角色（Owner）**：始终掌握架构与发版最终裁决权、`TIER_2_INFRA_OR_COST` 单独审批权、正式 Tag/锁版本变更决策权以及最终业务 `HUMAN_ACCEPTED` 确认权。
+   - **严格禁令**：**MUST NOT** 越出 `WORK_SCOPE` 或修改 `FORBIDDEN_TOUCH` 所列仓库/路径/不可变 Tag；**MUST NOT** 自批 `AI_APPROVED`、`OWNER_APPROVED`、`HUMAN_ACCEPTED`，亦 **MUST NOT** 将自动化单元测试中的隔离合成审批夹具（如 `isolated-test-signer`）提交或引用为正式 `D2` / `OWNER_APPROVED` 治理证据；**MUST NOT** 对 `TIER_2_INFRA_OR_COST` 跳过 Owner 单独审批直接实施生产切换。
+3. **所有者角色（Owner）**：始终掌握架构与发版最终裁决权（Owner Sole Approval）、`TIER_2_INFRA_OR_COST` 单独审批权、正式 Tag/锁版本变更决策权以及最终业务 `HUMAN_ACCEPTED` 确认权；`D2` 独立审核与 Owner 批准严格独立。
+4. **多智能体并行单写者规则（Coordinator Single-Writer Rule）**：当同一任务由协调者与多个本地执行 Worker / 子智能体并行协作时，各并行 Worker **MUST** 运行在各自隔离的 `git worktree` / 沙盒分支或严格只读核验边界内，**MUST NOT** 并发写入共享工作区、目标合流候选分支、`main`、`standards.lock.json` 或已发布 Tag；**仅允许唯一指定的协调写者（`@coordinator` / Single Integration Writer）**负责汇总合入已验证改动、解决跨分支重叠并在目标候选分支上执行最终全量门禁闭环。
 
 ### 17.3 标准 8 行会话任务头与缺省安全兜底 (Standard 8-Line Session Task Header & Safe Fallback)
 

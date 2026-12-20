@@ -1549,6 +1549,25 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                     self.assertEqual(r4["listener_classification_status"], "NOT_VERIFIABLE")
                     self.assertFalse(r4["overall_cutover_certified"])
 
+            # 4b. Partial collection containing a confirmed SSH tunnel MUST still FAIL as CONFIRMED_SSH_TUNNEL (never downgraded to NOT_VERIFIABLE)
+            r4_tunnel = validate_cutover_evidence(
+                snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
+                supplement_record=supp, original_m5_path=orig,
+                listener_observations=self._make_listener_observation_envelope(
+                    listeners=[{
+                        "port": 18317,
+                        "process_name": "ssh.exe",
+                        "cmdline": "ssh -N -L 18317:127.0.0.1:8317 user@remote",
+                        "forwarding_target": "remote:8317",
+                        "is_ssh_tunnel": True,
+                    }],
+                    collection_status="PARTIAL",
+                ),
+            )
+            self.assertEqual(r4_tunnel["listener_classification"]["observation_state"], "CONFIRMED_SSH_TUNNEL")
+            self.assertEqual(r4_tunnel["listener_classification_status"], "FAIL")
+            self.assertFalse(r4_tunnel["overall_cutover_certified"])
+
             # 5. COLLECTION_FAILED
             r5 = validate_cutover_evidence(
                 snapshot=snap, evidence_root=ev_root, evidence_digests=digests,
@@ -3420,6 +3439,65 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 self.assertEqual(art_bad["drift_verification_status"], "MISMATCH")
                 self.assertFalse(art_bad["release_gate_satisfied"])
 
+                # 3b. Trusted build identity positive, mismatch, missing/unverified, and conflicting metadata checks
+                bld_ok = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_build_identity={
+                        "standards_commit": locked_commit,
+                        "source": "TRUSTED_BUILD_IDENTITY",
+                        "integrity_verified": True,
+                    },
+                )
+                self.assertEqual(bld_ok["standards_verification_status"], "MATCH")
+                self.assertEqual(bld_ok["standards_verification_reason"], "TRUSTED_BUILD_IDENTITY_VERIFIED")
+                self.assertTrue(bld_ok["release_gate_satisfied"])
+
+                bld_mm = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_build_identity={
+                        "standards_commit": "9" * 40,
+                        "source": "TRUSTED_BUILD_IDENTITY",
+                        "integrity_verified": True,
+                    },
+                )
+                self.assertEqual(bld_mm["standards_verification_status"], "MISMATCH")
+                self.assertEqual(bld_mm["standards_verification_reason"], "BUILD_IDENTITY_COMMIT_MISMATCH")
+                self.assertFalse(bld_mm["release_gate_satisfied"])
+
+                bld_unv = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_build_identity={
+                        "standards_commit": locked_commit,
+                        "source": "TRUSTED_BUILD_IDENTITY",
+                        "integrity_verified": False,
+                    },
+                )
+                self.assertEqual(bld_unv["standards_verification_status"], "UNVERIFIABLE_NO_GIT")
+                self.assertEqual(bld_unv["standards_verification_reason"], "UNVERIFIED_OR_INCOMPLETE_BUILD_IDENTITY")
+                self.assertFalse(bld_unv["release_gate_satisfied"])
+                self.assertTrue(any("UNVERIFIED_OR_INCOMPLETE_BUILD_IDENTITY" in e for e in bld_unv["errors"]))
+
+                conf_meta = resolve_runtime_standards_identity(
+                    project_root=proj,
+                    standards_root=std_mount,
+                    trusted_artifact_manifest={
+                        "commit_sha": locked_commit,
+                        "source": "TRUSTED_ARTIFACT_DIGEST",
+                        "files_sha256": {"VERSION": ver_sha},
+                    },
+                    trusted_build_identity={
+                        "standards_commit": "9" * 40,
+                        "source": "TRUSTED_BUILD_IDENTITY",
+                        "integrity_verified": True,
+                    },
+                )
+                self.assertEqual(conf_meta["standards_verification_status"], "MISMATCH")
+                self.assertEqual(conf_meta["standards_verification_reason"], "CONFLICTING_TRUSTED_IDENTITY_METADATA")
+                self.assertFalse(conf_meta["release_gate_satisfied"])
+
                 # 4. Independent host verification record preserves explicit evidence_source alongside container UNVERIFIABLE_NO_GIT
                 host_obs = resolve_runtime_standards_identity(
                     project_root=proj,
@@ -3456,6 +3534,20 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
             "drift_verification_status",
         ):
             self.assertIn(req_key, ri_data)
+
+    def test_aikb_candidate_proposal_remains_strictly_proposed(self) -> None:
+        """Invariant (e): AI-KB candidate proposal registry must remain PROPOSED / CANDIDATE (never EFFECTIVE / APPROVED)."""
+        prop_path = ROOT / "docs" / "proposals" / "PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md"
+        self.assertTrue(prop_path.is_file())
+        text = prop_path.read_text(encoding="utf-8")
+        self.assertIn('status: "CANDIDATE"', text)
+        self.assertIn('approval_status: "NOT_SUBMITTED"', text)
+        self.assertEqual(text.count("- **CANDIDATE_STATUS**: `PROPOSED`"), 4)
+        self.assertNotIn('status: "ACTIVE"', text)
+        self.assertNotIn('status: "EFFECTIVE"', text)
+        self.assertNotIn('approval_status: "OWNER_APPROVED"', text)
+        self.assertNotIn('approval_status: "AI_APPROVED"', text)
+        self.assertNotIn("- **CANDIDATE_STATUS**: `EFFECTIVE`", text)
 
 
 if __name__ == "__main__":

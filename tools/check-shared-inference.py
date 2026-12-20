@@ -599,15 +599,14 @@ def evaluate_listener_observation_evidence(observation: object) -> dict:
         )
         return base_result
 
-    if col_status == "PARTIAL":
-        base_result["status"] = "NOT_VERIFIABLE"
-        base_result["observation_state"] = "PARTIAL_COLLECTION"
-        base_result["errors"].append(
-            "LISTENER_PARTIAL_COLLECTION: partial listener collection cannot certify tunnel retirement"
-        )
-        return base_result
-
     if not isinstance(listeners, list):
+        if col_status == "PARTIAL":
+            base_result["status"] = "NOT_VERIFIABLE"
+            base_result["observation_state"] = "PARTIAL_COLLECTION"
+            base_result["errors"].append(
+                "LISTENER_PARTIAL_COLLECTION: partial listener collection cannot certify tunnel retirement"
+            )
+            return base_result
         base_result["status"] = "FAIL"
         base_result["observation_state"] = "UNVERIFIED_OR_INVALID_TARGET"
         base_result["errors"].append("LISTENER_OBSERVATION_INVALID_LISTENERS: 'listeners' must be a list")
@@ -615,24 +614,25 @@ def evaluate_listener_observation_evidence(observation: object) -> dict:
 
     # Validate provenance metadata
     provenance_errors: list[str] = []
+    is_partial_collection = (col_status == "PARTIAL")
+    partial_reason = "partial listener collection cannot certify tunnel retirement" if is_partial_collection else ""
     if not _is_valid_iso8601_utc(collected_at):
         provenance_errors.append("LISTENER_MISSING_OR_INVALID_COLLECTED_AT")
     if not isinstance(collector, str) or not collector.strip():
         provenance_errors.append("LISTENER_MISSING_COLLECTOR_SOURCE")
-    if col_status != "COMPLETE":
+    if col_status != "COMPLETE" and not is_partial_collection:
         provenance_errors.append(f"LISTENER_COLLECTION_STATUS_NOT_COMPLETE: got {raw_col_status!r}")
 
     scope_ok, _, scope_reason = _extract_covered_ports(scan_scope)
     if not scope_ok:
         # Distinguish missing scope metadata vs partial scope
-        if scan_scope is not None and "missing required legacy ports" in scope_reason or "incomplete" in scope_reason:
-            base_result["status"] = "NOT_VERIFIABLE"
-            base_result["observation_state"] = "PARTIAL_COLLECTION"
-            base_result["errors"].append(f"LISTENER_PARTIAL_COLLECTION: {scope_reason}")
-            return base_result
-        provenance_errors.append(f"LISTENER_INVALID_SCAN_SCOPE: {scope_reason}")
+        if scan_scope is not None and ("missing required legacy ports" in scope_reason or "incomplete" in scope_reason):
+            is_partial_collection = True
+            partial_reason = scope_reason
+        else:
+            provenance_errors.append(f"LISTENER_INVALID_SCAN_SCOPE: {scope_reason}")
 
-    # Always classify listeners if present so confirmed tunnels/bad targets are never hidden by missing metadata
+    # Always classify listeners if present so confirmed tunnels/bad targets are never hidden by partial or missing metadata
     raw_eval = evaluate_legacy_port_listeners(listeners)
     base_result.update(raw_eval)
 
@@ -654,6 +654,13 @@ def evaluate_listener_observation_evidence(observation: object) -> dict:
         base_result["errors"].append(
             "LISTENER_UNVERIFIED_OR_INVALID_TARGET: reserved port or unverified/invalid forwarding target detected"
         )
+        return base_result
+
+    if is_partial_collection:
+        base_result["status"] = "NOT_VERIFIABLE"
+        base_result["passed"] = False
+        base_result["observation_state"] = "PARTIAL_COLLECTION"
+        base_result["errors"].append(f"LISTENER_PARTIAL_COLLECTION: {partial_reason}")
         return base_result
 
     if provenance_errors:

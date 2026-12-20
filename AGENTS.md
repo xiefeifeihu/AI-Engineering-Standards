@@ -1,6 +1,6 @@
 # AI Engineering Standards — 编码智能体工程治理入口 (AGENTS.md)
 
-**个人日常发布**按 [STD-032 §1.3](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) 执行。仅在明确声明 PERSONAL_LOCAL 且单人本机自用时，以下远端 CI、PR、云端审批、完整发布流水线与验收包要求不适用。团队、正式规范签发、文档晋升与消费端锁变更仍遵循专项规则。
+**个人日常发布**按 [STD-032 §1.3](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local)（含[分级预授权发布子节](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local-tiered-preauthorization)）与 [STD-034 §17](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance) 执行。仅在明确声明 PERSONAL_LOCAL 且单人本机自用时，以下远端 CI、PR、云端审批、12 阶段完整发布流水线与日常验收包要求不适用。团队、正式规范签发、文档晋升与消费端锁变更仍遵循专项规则。
 
 > **权威性声明**：本文件 (`AGENTS.md`) 是 `AI-Engineering-Standards` 仓库的项目级编码智能体（Claude Code、Codex、Antigravity 等）统一规则入口。本仓库是全平台工程规范的**唯一事实源 (Single Source of Truth)**（覆盖 `STD-001` 至 `STD-035`；精确版本与锁定状态以 [`VERSION`](./VERSION)、[`standards.lock.json`](./standards.lock.json) 及 [`docs/当前权威基线.md`](./docs/当前权威基线.md) 为准，禁止在说明文档中手工硬编码版本号）。
 
@@ -37,7 +37,17 @@ Thin Reference 按本工程锁定的 STD-002 和已核验的交接状态判断�
 
 ---
 
-## 3. 标准验证与测试入口
+## 3. 多 AI 协作治理与分级预授权发布薄引用 (`STD-032 §1.3` / `STD-034 §17`)
+
+- **Owner 唯一终审与 `D2` 独立审核**：Owner 独占架构/发版最终批准权（`OWNER_APPROVED`、`HUMAN_ACCEPTED`、`TIER_2_INFRA_OR_COST` 单独放行）；ChatGPT 独立评审（`READY_FOR_OWNER_MERGE` / `CHANGES_REQUESTED` / `BLOCK`）不替代 Owner；严禁将隔离单元测试中的合成审批夹具混作正式审批证据。
+- **多智能体并行单写者规则 (`COORDINATOR_SINGLE_WRITER`)**：多智能体并行作业时，各 Worker 必须在独立 `git worktree`/沙盒分支或只读边界内执行，仅唯一协调写者（`@coordinator`）可向目标集成候选分支合入改动并执行最终统一门禁。
+- **分级预授权发布 ([`STD-032 §1.3` 分级预授权子节](./standards/13-git-release/STD-032-release-engineering-contract.md#personal-local-tiered-preauthorization))**：`TIER_1_APP_PATCH`（单仓可逆、零付费调用、不动宿主机 `systemd`/网络/网桥、无破坏性迁移、具备 `:prev` 镜像与备份回滚）在显式声明 `AUTO_RELEASE_ON_VERIFY_PASS=true` 且本地 `verify` 与 `STD-007` 密钥扫描 `exit_code=0` 时允许连续执行 `merge-backup -> deploy -> smoke`（失败自动 `rollback`）；`TIER_2_INFRA_OR_COST` 强制 `AUTO_RELEASE_ON_VERIFY_PASS=false` 两步制，须暂停等待 Owner 单独批准。
+- **标准 8 行会话任务头与缺省安全兜底 ([`STD-034 §17.3`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance))**：固定 `TASK_ID`、`CHANGE_TIER`、`AUTO_RELEASE_ON_VERIFY_PASS`、`WORK_SCOPE`、`FORBIDDEN_TOUCH`、`RECEIPT_REQUIRED`、`RECEIPT_FORMAT`、`RETURN_TO_MAINLINE`；自然语言或自生成任务缺头时不得机械拒跑，默认 `AUTO_RELEASE_ON_VERIFY_PASS=false`，命中任一 `TIER_2` 触发项自动升档阻断。
+- **`COMPACT_5_FACTS` 紧凑回执与可复制反馈提示词 ([`STD-034 §17.4`](./standards/00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance) / [`STD-020`](./standards/16-handoff/STD-020-Cross-Session-Handoff.md))**：`RECEIPT_REQUIRED=true` 时默认输出 `IDENTITY`、`VERIFICATION`、`CHANGES_AND_ROOT_CAUSE`、`ROLLBACK_POINT`、`BLOCKERS_AND_NEXT` 五项紧凑回执（冗长明细落盘 `.artifacts/`）；需跨 AI 会话跟进时附带含完整 8 行任务头的可复制代码块。
+
+---
+
+## 4. 标准验证与测试入口
 
 ```powershell
 python tools/validate-schemas.py
