@@ -4,9 +4,9 @@
 STANDARD_ID=STD-032
 VERSION=2.12.0
 STATUS=ACTIVE
-SCOPE=跨项目生产级 CI/CD 与发布工程契约、统一 ReleaseProfile 分级发布架构 (PERSONAL_LOCAL, MAINTAINER_RELEASE, HIGH_ASSURANCE) (AI-Engineering-Hub, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)、12阶段标准发布流水线、审批交接契约、多部署模式适配、五态Commit一致性证明、强制自动化门禁、制品不可变性与技术中立回滚契约
+SCOPE=跨项目生产级 CI/CD 与发布工程契约、统一 ReleaseProfile 分级发布架构 (PERSONAL_LOCAL 含 TIER_1_APP_PATCH/TIER_2_INFRA_OR_COST 分级预授权发布, MAINTAINER_RELEASE, HIGH_ASSURANCE) (AI-Engineering-Hub, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)、12阶段标准发布流水线、审批交接契约、多部署模式适配、五态Commit一致性证明、强制自动化门禁、制品不可变性与技术中立回滚契约
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-14
+LAST_UPDATED=2026-12-18
 RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019, STD-030, STD-031, STD-033, STD-034, STD-035
 ```
 
@@ -34,6 +34,46 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
    - **记录与边界**。本地保留脱敏命令、顺序、退出码、提交、回滚点与原始日志。可用 tools/validate_personal_local.py 校验成功记录，结构有效不证明执行。严禁伪造测试或提交、提交密钥/.env/生产敏感数据、跨仓越权、丢弃未提交修改、强推或绕过保护。自动化通过不等于人工验收，未经本人明确确认不得标记 HUMAN_ACCEPTED。
    - **适用优先级**。上述四步取代本文后续通用发布流程及相关规范中冲突的日常发布要求。NON_RUNTIME_ARTIFACT 无服务时以实际制品构建、内容及消费契约校验替代部署和生产冒烟，不伪造运行身份。正式 Standards 标签签发、锁升级和文档晋升不是日常服务发布。
    - **迁移**。各仓按自身兼容矩阵和授权切换脚本。旧版策略明确启用时继续按原契约验证，不能将旧策略失败转换为四步成功。默认流程不调用旧审批和两阶段校验器。恢复旧策略即可退回原流程。
+
+<a id="personal-local-tiered-preauthorization"></a>
+
+#### 1.3.1 `PERSONAL_LOCAL` 分级预授权发布机制 (Tiered Pre-Authorized Release)
+
+在 `PERSONAL_LOCAL` 单人本机自用模式下，为兼顾日常低风险应用补丁的交付效率与基础设施/成本/不可逆变更的安全边界，所有本机与 WSL 发布任务 **MUST** 按以下两级变更风险（`CHANGE_TIER`）执行分级治理，并配合 [`STD-034 §17`](../00-governance/STD-034-coding-agent-execution-governance.md#multi-ai-collaboration-governance) 的标准 8 行会话任务头落地：
+
+1. **`TIER_1_APP_PATCH`（单仓可逆应用补丁）**。同时满足以下全部前提条件方可归类为 `TIER_1_APP_PATCH`：
+   - **单仓边界**：仅修改当前任务授权的单一仓库内的应用代码、配置、测试或文档，**零跨仓改动**；
+   - **零真实付费调用**：开发、验证与冒烟全过程不触发任何真实付费模型调用或有成本外部云资源操作；
+   - **不动宿主机基础设施**：不修改宿主机 `systemd` 服务单元、网络路由、Docker 网桥、防火墙或宿主机端口转发规则；
+   - **无破坏性数据迁移**：不包含不可逆数据库 Schema 变更、破坏性表/列删除或不可回滚的数据清洗；
+   - **可逆自动回滚就绪**：目标服务已确认具备可恢复的上一版本 `:prev` 镜像（或固定上一版本提交）以及部署前数据库/状态自动备份恢复路径。
+2. **`TIER_2_INFRA_OR_COST`（基础设施、跨仓、破坏性或付费变更）**。触发以下任一条件即 **MUST** 归类为 `TIER_2_INFRA_OR_COST`：
+   - 涉及宿主机 Docker 网桥、`systemd`、防火墙、网络路由或系统级运行边界变更；
+   - 涉及跨仓库改动（超出单仓授权范围）；
+   - 涉及破坏性数据库迁移或不可逆数据结构变更；
+   - 触发真实付费模型调用或其他有成本操作；
+   - 涉及正式公开 Git Tag 签发、锁版本正式晋升、正式文档晋升或超出 `PERSONAL_LOCAL` 日常备份的对外动作。
+3. **`TIER_1_APP_PATCH` 条件预授权连续发布 (`AUTO_RELEASE_ON_VERIFY_PASS=true`)**：
+   - 仅 `TIER_1_APP_PATCH` 任务支持在任务头中显式声明 `AUTO_RELEASE_ON_VERIFY_PASS=true`。
+   - 当本地 `verify` 全量验证门禁（单元、契约、集成测试以及涉及 UI 变更时的真实浏览器冒烟）与 `STD-007` 零密钥扫描**全部真实执行且 `exit_code=0`** 时，允许本地执行 Agent 在同一会话内连续执行 `merge-backup -> deploy -> smoke`，**无需中途停顿等待第二次人工放行**。
+   - 连续发布任一步骤失败（含推送失败、构建身份漂移、`/health` 失败、`LIVE_COMMIT != BUILD_COMMIT` 或核心只读冒烟失败/超时）时，**MUST** 立即终止并触发自动 `rollback` 恢复上一版本 `:prev` 镜像与部署前备份，复查健康、旧提交与核心功能，并在回执中如实报告失败与回滚结果；严禁跳过验证或伪装 `PASS`。
+   - 当任务头声明 `AUTO_RELEASE_ON_VERIFY_PASS=false` 或未显式声明（缺省）时，**MUST** 默认按 `false` 处理，本地执行 Agent 在完成编码与 `verify` 后停止于候选态，严禁擅自推进生产部署。
+4. **`TIER_2_INFRA_OR_COST` 强制两步制（Fail-Closed）**：
+   - `TIER_2_INFRA_OR_COST` 任务 **MUST NOT** 启用 `AUTO_RELEASE_ON_VERIFY_PASS=true`；即便任务头误填为 `true`，本地执行 Agent 与发布脚本也 **MUST** 强制按 `false` 阻断自动放行。
+   - `TIER_2_INFRA_OR_COST` **MUST** 严格执行两步制：第一步仅完成只读预检、变更准备与离线/隔离验证并输出回执；第二步 **MUST** 暂停并获得 Owner 对精确变更范围、成本/影响评估与回滚预案的单独明确审批后，方可执行真实生产切换、跨仓写入、付费调用或正式 Tag 签发。
+5. **边界不变量**：条件预授权自动发布仅覆盖已授权的 `PERSONAL_LOCAL` 日常应用补丁技术交付，**MUST NOT** 自动标记 `HUMAN_ACCEPTED`，且 **MUST NOT** 降低 `MAINTAINER_RELEASE` 或 `HIGH_ASSURANCE` 的任何既有审批与审计要求。
+
+<a id="distributed-cloud-anchor-and-hotspot-guard"></a>
+#### 1.3.2 分布式云锚点蓝绿切流、手机热点硬熔断 (`HOTSPOT_TRAFFIC_GUARD`) 与 3-2-1 加密灾备契约
+
+1. **手机热点四重流量硬熔断 (`HOTSPOT_TRAFFIC_GUARD`)**：
+   - **默认 Fail-Closed 分级**：移动/多架构算力 Worker 仅在活动网卡为物理非 USB 有线以太网，或 Wi-Fi SSID（去首尾空格、不区分大小写）命中已登记白名单（含 `xiefeifeihu`、含 `zhoupa1188`、精确为 `301` 或 `301-5G`、含 `SXHZ`/`SXHZJF`/`圣翔`）且未触发热点否决项时判定为 `UNMETERED`；其余网络 **MUST** 一律归为 `METERED_HOTSPOT`。
+   - **同名手机热点一票否决 (`HOTSPOT_VETO_OVERRIDES_SSID = true`)**：凡命中操作系统计费连接标记（`NetworkCostType != Unrestricted`）、USB RNDIS/Remote NDIS 共享网卡、蓝牙 PAN/WWAN，或默认网关落入手机热点网段（`172.20.10.0/28`、`192.168.43.0/24`、`192.168.42.0/24`、`192.168.137.0/24`，除非同时匹配已信任固定路由器硬件 `BSSID`），**MUST** 无条件否决 SSID 白名单并强制锁定为 `METERED_HOTSPOT`。
+   - **热点模式硬限制**：`METERED_HOTSPOT` 模式下后台模型拉取、灾备镜像下载、大体积原始附件（`> 256 KB`）同步流量 **MUST** 为 **`0 B`**；Worker 按北京时间自然日累计业务收发总字节（`tx_bytes + rx_bytes`），满 **`500 MB/天`（`524,288,000` 字节）** **MUST** 立即触发 `HOTSPOT_DAILY_CAP_CIRCUIT_OPEN` 本地硬熔断暂停接单。
+2. **3-2-1 全自动离线密钥加密灾备**：
+   - 云锚点 **MUST** 定时（如每 6 小时）对控制面 SQLite、PostgreSQL (`pgvector`)、独立 Vault 状态与原件仓执行在线原子快照，经独立离线公钥（如 `age` / `AES-256-GCM`，解密私钥仅由 Owner 本地保管、不落远端备份机）加密后同步至至少两台异机私网节点（14 天滚动保留，零 PC 热点流量消耗），并由处于 `UNMETERED` 宽带的 PC 机会式拉取冷备镜像。
+3. **蓝绿灰度四场景终验切流**：
+   - 分布式控制面切换前 **MUST** 先通过灰度私有域名（如 `hub-next.in` / `kb-next.in`）完成四项真实端到端场景验收：① 全 PC 离线时的 24×7 混合向量检索与异步排单；② Worker 上线自动追平与 `60s` 断连租约回收；③ 热点 `500 MB` 硬熔断与同名热点网关一票否决；④ 加密灾备包异机完整解密恢复校验。四项全 `PASS` 后方可切换正式域名并保留 5 秒网关回切能力。
 
 2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
    - **适用场景**：多人协同开发工程。
