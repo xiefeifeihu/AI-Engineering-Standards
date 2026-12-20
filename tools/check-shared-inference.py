@@ -313,7 +313,11 @@ def _verify_docker_gateway_cmdline(tokens: list[str], expected_port: int) -> tup
     return True, "VERIFIED_GATEWAY_CMDLINE"
 
 
-def validate_cloud_cpa_endpoint(url: str) -> tuple[bool, str]:
+def validate_cloud_cpa_endpoint(
+    url: str,
+    *,
+    allow_custom_private_https: bool = False,
+) -> tuple[bool, str]:
     """Validate that Cloud CPA endpoint uses official PRIVATE_DIRECT_HTTPS and not legacy 18317/18318 tunnels."""
     raw = str(url or "").strip().rstrip("/")
     try:
@@ -323,9 +327,19 @@ def validate_cloud_cpa_endpoint(url: str) -> tuple[bool, str]:
         return False, f"INVALID_CLOUD_CPA_URL: {exc}"
     if port in FORBIDDEN_LEGACY_TUNNEL_PORTS:
         return False, f"FORBIDDEN_LEGACY_TUNNEL_PORT: Cloud CPA must not use legacy tunnel port {port}"
-    if raw != OFFICIAL_CLOUD_CPA_BASE:
-        return False, f"NON_OFFICIAL_CLOUD_CPA_ENDPOINT: expected '{OFFICIAL_CLOUD_CPA_BASE}', got '{raw}'"
-    return True, "OFFICIAL_PRIVATE_DIRECT_HTTPS"
+    if raw == OFFICIAL_CLOUD_CPA_BASE:
+        return True, "OFFICIAL_PRIVATE_DIRECT_HTTPS"
+    if allow_custom_private_https:
+        host = (parsed.hostname or "").strip().lower()
+        if parsed.scheme.lower() != "https" or not host:
+            return False, f"CUSTOM_CLOUD_CPA_REQUIRES_HTTPS: got '{raw}'"
+        if parsed.username is not None or parsed.password is not None or parsed.query or parsed.fragment:
+            return False, f"CUSTOM_CLOUD_CPA_INVALID_COMPONENTS: userinfo/query/fragment forbidden in '{raw}'"
+        is_lo, _ = _is_loopback_host(host)
+        if is_lo or host in ("0.0.0.0", "::", "host.docker.internal") or host.endswith((".localhost", ".localdomain")):
+            return False, f"CUSTOM_CLOUD_CPA_FORBIDS_LOOPBACK_OR_LOCAL_HOST: '{host}'"
+        return True, "CUSTOM_PRIVATE_DIRECT_HTTPS"
+    return False, f"NON_OFFICIAL_CLOUD_CPA_ENDPOINT: expected '{OFFICIAL_CLOUD_CPA_BASE}', got '{raw}'"
 
 
 def classify_port_18318_binding(
@@ -699,7 +713,10 @@ def probe_endpoint(target_host: str, res_def: dict, token: str | None = None) ->
     res_id = res_def["id"]
     if res_def.get("direct_url"):
         base_url = str(res_def["direct_url"]).rstrip("/")
-        ok_ep, ep_reason = validate_cloud_cpa_endpoint(base_url)
+        ok_ep, ep_reason = validate_cloud_cpa_endpoint(
+            base_url,
+            allow_custom_private_https=bool(res_def.get("allow_custom_private_https", False)),
+        )
         if not ok_ep:
             return {
                 "resource_id": res_id,
@@ -732,6 +749,29 @@ def probe_endpoint(target_host: str, res_def: dict, token: str | None = None) ->
         "discovery": "UNKNOWN",
         "status": "FAIL",
     }
+
+    if res_def.get("desired_state") == "RETIRED":
+        try:
+            with socket.create_connection((tcp_host, tcp_port), timeout=1.0):
+                return {
+                    "resource_id": res_id,
+                    "target": target_label,
+                    "tcp": "UNEXPECTED_ACTIVE_LISTENER",
+                    "http_transport": "CONFLICT",
+                    "auth": "CONFLICT",
+                    "discovery": "EXPECTED_RETIRED_BUT_PORT_OPEN",
+                    "status": "FAIL",
+                }
+        except Exception:
+            return {
+                "resource_id": res_id,
+                "target": target_label,
+                "tcp": "CLOSED_AS_RETIRED",
+                "http_transport": "RETIRED_SKIPPED",
+                "auth": "RETIRED_SKIPPED",
+                "discovery": "DESIRED_STATE_RETIRED",
+                "status": "RETIRED_SKIPPED",
+            }
 
     # 1. TCP Connect
     t0 = time.time()
@@ -854,6 +894,17 @@ def main() -> None:
         help="Official Cloud CPA HTTPS endpoint (default: https://cpa.in.ecarx.eu.org/v1; legacy 18317/18318 tunnels rejected)",
     )
     parser.add_argument(
+        "--allow-custom-cloud-cpa-url",
+        action="store_true",
+        help="Allow a custom non-loopback PRIVATE_DIRECT_HTTPS Cloud CPA URL via --cloud-cpa-url (STD-002 §7.3 Layer 4)",
+    )
+    parser.add_argument(
+        "--cpa-local-desired-state",
+        choices=("RUNNING", "RETIRED"),
+        default="RUNNING",
+        help="Expected desired_state of cpa-local (18117); set RETIRED on distributed topology nodes where Local CPA is retired",
+    )
+    parser.add_argument(
         "--listeners-json",
         default=None,
         help="Optional path to a JSON file containing observed 18317/18318 listener records to classify via classify_port_18318_binding (never scans host automatically)",
@@ -879,8 +930,11 @@ def main() -> None:
     all_ok = True
     for res_def in RESOURCES:
         eff_def = dict(res_def)
+        if eff_def["id"] == "cpa-local" and args.cpa_local_desired_state == "RETIRED":
+            eff_def["desired_state"] = "RETIRED"
         if eff_def["id"] == "cpa-cloud":
             eff_def["direct_url"] = args.cloud_cpa_url
+            eff_def["allow_custom_private_https"] = args.allow_custom_cloud_cpa_url
         res = probe_endpoint(target_host, eff_def, args.token)
         results.append(res)
         print(f"\n[{res['resource_id']}] -> {res['target']}")

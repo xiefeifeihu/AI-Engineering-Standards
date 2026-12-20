@@ -2,7 +2,7 @@
 
 ```text
 STANDARD_ID=STD-015
-VERSION=2.12.0
+VERSION=3.3.0
 STATUS=ACTIVE
 SCOPE=所有 Web UI 控制台、前端脚本与端到端用户旅程的自动化回归与真实验收
 OWNER=AI Platform Governance Committee

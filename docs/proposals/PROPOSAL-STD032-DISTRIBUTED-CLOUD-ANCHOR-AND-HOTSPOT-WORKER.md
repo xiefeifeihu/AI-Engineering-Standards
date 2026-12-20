@@ -20,7 +20,7 @@ primary_entrypoint: false
 
 > **治理状态声明（`STD-034` / `STD-035`）**
 > - **提案编号**：`TASK_ID=Std-032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER-CONTRACT`
-> - **当前状态**：`PROPOSED` / `CANDIDATE`（`approval_status: IN_REVIEW`，待独立 ChatGPT 架构评审与 Owner 正式指令后实施；**当前生产现网仍运行单机本地闭环基线**）
+> - **当前状态**：跨工程五轨演进提案保持 `PROPOSED` / `CANDIDATE`（`approval_status: IN_REVIEW`；其中第一轨 Standards 通用规范与校验契约以仓库 [`VERSION`](../../VERSION) 与 [`standards.lock.json`](../../standards.lock.json) 锁定状态为准，第二至五轨下游 `oci-161` / `AI-Engineering-Hub` / `AI-KB` 现网切流仍待独立评审与 Owner 指令后实施，**当前生产现网仍运行单机本地闭环基线**）
 > - **实施前冻结窗口**：在 5 轨协同实施完成并通过四场景全链路验收前，暂停生产新文档上传、正式知识问答与人工配置修改，确保切流快照 100% 零增量无损。
 
 ---
@@ -87,7 +87,7 @@ primary_entrypoint: false
      - 网卡类型为 USB NDIS/RNDIS 手机共享或蓝牙 PAN；
      - 本机默认网关/子网命中常见移动热点网段（iPhone `172.20.10.0/28`、Android `192.168.43.0/24` 与 `192.168.42.0/24`、Windows 移动热点 `192.168.137.0/24`），除非该连接同时命中已显式绑定的固定路由器网关 BSSID 白名单。
 3. **`METERED_HOTSPOT` 模式下的动作禁令**：
-   - **强制暂停（0 字节后台同步）**：立即挂起云端冷备镜像下载、Syncthing 文件夹同步、模型权重拉取、Docker 镜像更新及未显式确认的大文件（`> 5 MB`）拉取；
+   - **强制暂停（0 字节后台同步）**：立即挂起云端冷备镜像下载、Syncthing 文件夹同步、模型权重拉取、Docker 镜像更新及未显式确认的超阈值大文件/大附件（`> 256 KiB`）拉取与后台大文件同步（`0 B`）；
    - **仅放行轻控制与纯文本推理流**：仅允许心跳、任务认领及本地 GPU 推理后的纯文本/向量 JSON 回传；Hub 路由器感知节点的 `network_cost_mode=METERED_HOTSPOT` 后，优先将含大附件拉取的任务派发给 `UNMETERED` 节点或排队等待。
 4. **单日十进制 `500 MB/天` 硬熔断（`HOTSPOT_DAILY_CAP_BYTES = 500,000,000`，80% 预警 `400,000,000`）**：
    - **候选期单位校准记录（`524,288,000 -> 500,000,000`）**：早期未发布草案曾暂用 `500 MiB = 524,288,000` 字节，现统一校准为十进制 SI **`500,000,000` 字节（`500 MB/天`）** 与 **`400,000,000` 字节（80% 预警）**（不改动任何历史已发布版本记录）；未知网络或风险遥测缺失一律保守进入 `METERED_HOTSPOT`；

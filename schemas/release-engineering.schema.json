@@ -1041,6 +1041,41 @@
             "properties": {
               "release_mutex": {
                 "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+              },
+              "remote_connection": {
+                "properties": {
+                  "network_plane": { "const": "CONTROLLED_PRIVATE_NETWORK" },
+                  "public_exposure_required": { "const": false },
+                  "host_identity_verified": { "const": true },
+                  "strict_host_key_checking_disabled": { "const": false }
+                }
+              },
+              "online_acceptance": {
+                "properties": {
+                  "live_entry_url": {
+                    "not": {
+                      "pattern": "^https?://(127\\.[0-9]+\\.[0-9]+\\.[0-9]+|0\\.0\\.0\\.0|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|([A-Za-z0-9-]+\\.)*[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|([A-Za-z0-9-]+\\.)*localdomain|host\\.docker\\.internal|\\[::1\\]|\\[::\\])(:|/|$)"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "release_mutex": {
+                "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } },
+                "required": ["deployment_target"]
+              }
+            },
+            "required": ["release_mutex"]
+          },
+          "then": {
+            "properties": {
+              "release_identity": {
+                "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
               }
             }
           }
@@ -1230,7 +1265,52 @@
         {
           "if": {
             "properties": {
-              "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" },
+              "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" }
+            },
+            "required": ["deployment_target"]
+          },
+          "then": {
+            "required": ["terminal_release_state", "cloud_anchor_release"],
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+                  },
+                  "release_mutex": {
+                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "cloud_anchor_release": {
+                "properties": {
+                  "release_identity": {
+                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } },
+                    "required": ["deployment_target"]
+                  }
+                },
+                "required": ["release_identity"]
+              }
+            },
+            "required": ["cloud_anchor_release"]
+          },
+          "then": {
+            "required": ["deployment_target", "terminal_release_state"],
+            "properties": {
+              "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "deployment_target": { "enum": ["LINUX_CONTAINER", "BARE_METAL_PROCESS"] },
               "cloud_anchor_release": { "type": "object" }
             },
             "required": ["deployment_target", "cloud_anchor_release"]
@@ -1240,10 +1320,11 @@
               "cloud_anchor_release": {
                 "properties": {
                   "release_identity": {
-                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
-                  },
-                  "release_mutex": {
-                    "properties": { "deployment_target": { "const": "CONTROLLED_REMOTE_DEPLOYMENT" } }
+                    "properties": {
+                      "deployment_target": {
+                        "not": { "enum": ["CLOUD_CONTROL_ANCHOR", "CONTROLLED_REMOTE_DEPLOYMENT"] }
+                      }
+                    }
                   }
                 }
               }

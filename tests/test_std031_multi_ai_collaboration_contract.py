@@ -250,10 +250,17 @@ class TestStd031MultiAiCollaborationContract(unittest.TestCase):
         self.assertNotRegex(section_4_match.group(0), r"\bv?3\.\d+\.\d+\b")
 
     def test_candidate_branch_preserves_version_and_lock_baseline(self) -> None:
-        self.assertEqual(VERSION_PATH.read_text(encoding="utf-8").strip(), "3.2.2")
+        from tools.standards_sync.core import parse_semver
+
+        version_text = VERSION_PATH.read_text(encoding="utf-8").strip()
         lock_data = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-        self.assertEqual(lock_data["version"], "3.2.2")
-        self.assertEqual(lock_data["tag"], "v3.2.2")
+        if version_text == "3.2.2":
+            self.assertEqual(lock_data["version"], "3.2.2")
+            self.assertEqual(lock_data["tag"], "v3.2.2")
+        else:
+            self.assertGreaterEqual(parse_semver(version_text), (3, 3, 0))
+            self.assertIn(lock_data["version"], ("3.2.2", version_text))
+            self.assertEqual(lock_data["tag"], f"v{lock_data['version']}")
 
     def test_header_parser_and_fail_closed_tier2_override(self) -> None:
         valid_tier1_prompt = "\n".join(
@@ -400,16 +407,26 @@ class TestStd031MultiAiCollaborationContract(unittest.TestCase):
                 txt = p.read_text(encoding="utf-8", errors="replace")
                 self.assertNotIn("isolated-test-signer", txt, f"Synthetic test fixture leaked into {p}")
 
-        # Candidate proposals and formal docs with YAML frontmatter must not forge OWNER_APPROVED / AI_APPROVED
+        # Candidate proposals and formal docs with YAML frontmatter must not forge OWNER_APPROVED / AI_APPROVED without durable evidence
+        aikb_prop = (ROOT / "docs" / "proposals" / "PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('status: "CANDIDATE"', aikb_prop)
+        self.assertIn('approval_status: "NOT_SUBMITTED"', aikb_prop)
+
         for doc_path in sorted((ROOT / "docs").rglob("*.md")):
             txt = doc_path.read_text(encoding="utf-8")
             if txt.startswith("---\n"):
                 fm_end = txt.find("\n---\n", 4)
                 if fm_end > 0:
                     frontmatter = txt[4:fm_end]
-                    self.assertNotIn('approval_status: "OWNER_APPROVED"', frontmatter, f"Forged OWNER_APPROVED in {doc_path}")
-                    self.assertNotIn('approval_status: "AI_APPROVED"', frontmatter, f"Forged AI_APPROVED in {doc_path}")
-                    self.assertNotIn('approval_status: "HUMAN_ACCEPTED"', frontmatter, f"Forged HUMAN_ACCEPTED in {doc_path}")
+                    m_ref = re.search(r'^approval_evidence_ref:\s*(.+)$', frontmatter, flags=re.M)
+                    ref_val = (m_ref.group(1).strip().strip('"').strip("'") if m_ref else "null")
+                    has_durable_ref = bool(ref_val and ref_val != "null" and not ref_val.startswith(".artifacts/"))
+                    if not has_durable_ref:
+                        self.assertNotIn('approval_status: "OWNER_APPROVED"', frontmatter, f"Forged OWNER_APPROVED in {doc_path}")
+                        self.assertNotIn('approval_status: "AI_APPROVED"', frontmatter, f"Forged AI_APPROVED in {doc_path}")
+                        self.assertNotIn('approval_status: "HUMAN_ACCEPTED"', frontmatter, f"Forged HUMAN_ACCEPTED in {doc_path}")
 
     def test_zero_conflicting_legacy_12_stage_ceremony_against_personal_local(self) -> None:
         # Unqualified mandate requiring all repos/modes to execute 12 stages or remote CI must not remain in STD-032

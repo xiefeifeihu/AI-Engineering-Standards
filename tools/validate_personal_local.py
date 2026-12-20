@@ -18,6 +18,15 @@ COMMIT_RE = re.compile(r"^[a-f0-9]{40}$")
 IMMUTABLE_DIGEST_RE = re.compile(
     r"^(sha256:(?!0{64}$)[a-f0-9]{64}|[A-Za-z0-9._/-]+@sha256:(?!0{64}$)[a-f0-9]{64})$"
 )
+LOCAL_DEPLOYMENT_TARGETS = (
+    "LOCAL_WSL",
+    "LINUX_CONTAINER",
+    "BARE_METAL_PROCESS",
+)
+REMOTE_DEPLOYMENT_TARGETS = (
+    "CLOUD_CONTROL_ANCHOR",
+    "CONTROLLED_REMOTE_DEPLOYMENT",
+)
 ALLOWED_DEPLOYMENT_TARGETS = (
     "LOCAL_WSL",
     "CLOUD_CONTROL_ANCHOR",
@@ -199,6 +208,19 @@ FORBIDDEN_SELF_APPROVERS = frozenset(
     )
 )
 
+FORBIDDEN_AI_REVIEWER_AS_OWNER_APPROVERS = frozenset(
+    (
+        "CHATGPT",
+        "INDEPENDENT_AI_REVIEWER",
+        "AI_REVIEWER",
+        "LLM_REVIEWER",
+        "AI_APPROVED",
+        "OPENAI_REVIEWER",
+        "GEMINI_REVIEWER",
+        "CLAUDE_REVIEWER",
+    )
+)
+
 FORBIDDEN_SECRET_KEYS = frozenset(
     ("api_key", "token", "password", "secret", "private_key", "cookie", "set_cookie")
 )
@@ -323,7 +345,7 @@ def _is_candidate_or_precheck_url(raw_url: str, *, deployment_target: str) -> bo
         return True
     if CANDIDATE_PATH_TOKEN_RE.search(parsed.path or ""):
         return True
-    if deployment_target == "CLOUD_CONTROL_ANCHOR" and _is_loopback_or_local_internal_host(host):
+    if deployment_target in REMOTE_DEPLOYMENT_TARGETS and _is_loopback_or_local_internal_host(host):
         return True
     return False
 
@@ -432,10 +454,10 @@ def _detect_effective_deployment_target(project: dict[str, Any], record: dict[st
 
     effective = declared_outer or nested_cloud_target
     if effective is not None:
-        if effective in ("LOCAL_WSL", "BARE_METAL_PROCESS"):
+        if effective in LOCAL_DEPLOYMENT_TARGETS:
             require(not remote_step_detected, "local_wsl_cannot_bypass_remote_deployment_gates")
             require(
-                nested_cloud_target not in ("CLOUD_CONTROL_ANCHOR", "CONTROLLED_REMOTE_DEPLOYMENT"),
+                nested_cloud_target not in REMOTE_DEPLOYMENT_TARGETS,
                 "deployment_target_conflict",
             )
             require(not remote_pw_topology, "local_deployment_target_conflicts_with_remote_playwright_topology")
@@ -496,12 +518,10 @@ def validate_tiered_auto_release(project: dict[str, Any], record: dict[str, Any]
         require(raw_auto is not True, "tier2_forbids_auto_release_on_verify_pass")
         if auto_released is True:
             raise ValueError("unauthorized_tier2_auto_release")
-        if declared_tier == "TIER_2_INFRA_OR_COST" or has_tier2_trigger:
-            if "owner_step2_approval" in record or record.get("deployment_executed", True) is True:
-                if declared_tier == "TIER_2_INFRA_OR_COST" or has_irreversible_migration:
-                    step2 = record.get("owner_step2_approval")
-                    require(isinstance(step2, dict), "tier2_owner_step2_approval_required")
-                    _validate_structured_owner_or_d2_approval(step2, "owner_step2_approval")
+        if "owner_step2_approval" in record or record.get("deployment_executed", True) is True:
+            step2 = record.get("owner_step2_approval")
+            require(isinstance(step2, dict), "tier2_owner_step2_approval_required")
+            _validate_structured_owner_or_d2_approval(step2, "owner_step2_approval")
 
     if auto_released is True:
         # Missing AUTO_RELEASE_ON_VERIFY_PASS defaults to False -> unattended deploy is blocked!
@@ -526,7 +546,20 @@ def _validate_structured_owner_or_d2_approval(approval: Any, field_name: str) ->
     evidence_ref = str(approval.get("approval_reference") or approval.get("evidence_ref") or "").strip()
     require(len(evidence_ref) >= 5, f"{field_name}.evidence_ref")
     require(not evidence_ref.replace("\\", "/").startswith(".artifacts/"), f"{field_name}_ephemeral_artifact_forbidden")
-    require(status in ("APPROVED", "OWNER_APPROVED", "AI_APPROVED"), f"{field_name}.status")
+    is_owner_field = field_name in ("owner_approval", "owner_step2_approval")
+    if is_owner_field:
+        require(
+            approver.upper() not in FORBIDDEN_AI_REVIEWER_AS_OWNER_APPROVERS,
+            f"{field_name}_ai_reviewer_cannot_substitute_owner",
+        )
+        if reviewer_type:
+            require(
+                reviewer_type.upper() not in FORBIDDEN_AI_REVIEWER_AS_OWNER_APPROVERS,
+                f"{field_name}_ai_reviewer_type_cannot_substitute_owner",
+            )
+        require(status == "OWNER_APPROVED", f"{field_name}.status_requires_owner_approved")
+    else:
+        require(status in ("APPROVED", "OWNER_APPROVED", "AI_APPROVED", "READY_FOR_OWNER_MERGE"), f"{field_name}.status")
 
 
 def validate_approval_and_evidence_boundaries(
@@ -633,7 +666,7 @@ def validate_playwright_user_journey(
 
     access_topology = journey.get("access_topology")
     require(access_topology in ("LOCAL_LOOPBACK", "REMOTE_PRIVATE_OR_CLOUD"), "access_topology")
-    if deployment_target == "CLOUD_CONTROL_ANCHOR":
+    if deployment_target in REMOTE_DEPLOYMENT_TARGETS:
         require(access_topology == "REMOTE_PRIVATE_OR_CLOUD", "cloud_anchor_requires_remote_access_topology")
 
     exec_env = journey.get("execution_environment")
@@ -842,7 +875,7 @@ def validate_playwright_user_journey(
                     not _is_candidate_or_precheck_url(u, deployment_target=deployment_target),
                     "candidate_url_in_playwright_scenario_entry",
                 )
-                if expected_live_entry_url and deployment_target == "CLOUD_CONTROL_ANCHOR":
+                if expected_live_entry_url and deployment_target in REMOTE_DEPLOYMENT_TARGETS:
                     require(
                         _extract_url_host_and_port(u) == _extract_url_host_and_port(expected_live_entry_url),
                         "playwright_scenario_entry_origin_mismatch",
@@ -957,10 +990,10 @@ def validate_cloud_anchor_release(
     require(mutex.get("preserve_verified_rollback_point") is True, "release_mutex.preserve_verified_rollback_point")
     require(mutex.get("concurrent_overwrite_detected") is False, "release_mutex.concurrent_overwrite_detected")
 
-    # 4. Controlled private network remote connection (D2-F04: strict 4 constants on CLOUD_CONTROL_ANCHOR)
+    # 4. Controlled private network remote connection (D2-F04 / D2-NEW-02: strict 4 constants on all remote targets)
     conn = cloud.get("remote_connection")
     require(isinstance(conn, dict), "remote_connection")
-    if rel_id["deployment_target"] == "CLOUD_CONTROL_ANCHOR":
+    if rel_id["deployment_target"] in REMOTE_DEPLOYMENT_TARGETS:
         require(conn.get("network_plane") == "CONTROLLED_PRIVATE_NETWORK", "remote_connection.network_plane")
         require(conn.get("public_exposure_required") is False, "remote_connection.public_exposure_required")
     else:
@@ -1177,7 +1210,7 @@ def _validate_runs_block(record: dict[str, Any], *, effective_target: str) -> No
         require(is_non_empty_str(record.get("diff_ref")), "diff_ref")
 
     runs = record.get("runs")
-    if effective_target == "CLOUD_CONTROL_ANCHOR" and runs is None and "cloud_anchor_release" in record:
+    if effective_target in REMOTE_DEPLOYMENT_TARGETS and runs is None and "cloud_anchor_release" in record:
         # Cloud Anchor 8-step chain is validated in validate_cloud_anchor_release; if ui_changed=False, diff_ref was checked above.
         return
 
@@ -1263,7 +1296,7 @@ def validate(project: dict[str, Any], record: dict[str, Any]) -> None:
     require(record["read_only"] is True or record.get("production_safe_acceptance") is True, "read_only")
     if record.get("production_safe_acceptance") is True and record["read_only"] is not True:
         require("playwright_user_journey_acceptance" in record, "production_safe_acceptance_requires_playwright_evidence")
-    require(record["health_path"] in ("/health", "/api/health", "/healthz") if effective_target == "CLOUD_CONTROL_ANCHOR" else record["health_path"] == "/health", "health_path")
+    require(record["health_path"] in ("/health", "/api/health", "/healthz") if effective_target in REMOTE_DEPLOYMENT_TARGETS else record["health_path"] == "/health", "health_path")
 
     cloud_digest: str | None = None
     cloud_live_url: str | None = None
@@ -1284,8 +1317,8 @@ def validate(project: dict[str, Any], record: dict[str, Any]) -> None:
         expected_artifact_digest=cloud_digest,
     )
 
-    # Anti-downgrade: Cloud Anchor target ALWAYS enforces STD-032 §1.3.3 regardless of omitted version fields!
-    if effective_target == "CLOUD_CONTROL_ANCHOR" or "cloud_anchor_release" in record:
+    # Anti-downgrade: Remote targets ALWAYS enforce STD-032 §1.3.3 regardless of omitted version fields!
+    if effective_target in REMOTE_DEPLOYMENT_TARGETS or "cloud_anchor_release" in record:
         require("cloud_anchor_release" in record, "cloud_anchor_release_required")
         require(record.get("terminal_release_state", "RELEASE_SUCCEEDED") == "RELEASE_SUCCEEDED", "terminal_release_state")
         validate_cloud_anchor_release(
@@ -1296,11 +1329,11 @@ def validate(project: dict[str, Any], record: dict[str, Any]) -> None:
             expected_deployment_target=effective_target,
         )
 
-    # Anti-downgrade: Playwright discovery-driven user journey gates apply whenever supplied, required by project, or Cloud Anchor UI changed!
+    # Anti-downgrade: Playwright discovery-driven user journey gates apply whenever supplied, required by project, or remote UI changed!
     playwright_required = (
         "playwright_user_journey_acceptance" in record
         or project.get("ui_acceptance_required") is True
-        or (effective_target == "CLOUD_CONTROL_ANCHOR" and record["ui_changed"] is True)
+        or (effective_target in REMOTE_DEPLOYMENT_TARGETS and record["ui_changed"] is True)
     )
     if playwright_required:
         require("playwright_user_journey_acceptance" in record, "playwright_user_journey_acceptance_required")

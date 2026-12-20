@@ -2828,6 +2828,41 @@ def _verify_owner_approval_evidence(
         )
         return report
 
+    forbidden_non_owner_tokens = {
+        "CODING_AGENT",
+        "CODING_AGENT_SELF_DECLARED",
+        "AGENT",
+        "CLAUDE_CODE",
+        "CLAUDE-CODE",
+        "CODEX",
+        "ANTIGRAVITY",
+        "ANTIGRAVITY_SELF",
+        "VIBECODING",
+        "VIBE_CODING",
+        "VIBE-CODING",
+        "CURSOR",
+        "SELF",
+        "SELF_DECLARED",
+        "CHATGPT",
+        "INDEPENDENT_AI_REVIEWER",
+        "AI_REVIEWER",
+        "LLM_REVIEWER",
+        "ISOLATED-TEST-SIGNER",
+    }
+    assert isinstance(approver, str) and isinstance(approval_source, str)
+    approver_up = approver.strip().upper()
+    source_up = approval_source.strip().upper()
+    if (
+        approver_up in forbidden_non_owner_tokens
+        or source_up in forbidden_non_owner_tokens
+        or any(tok in source_up for tok in ("CODING_AGENT", "ANTIGRAVITY_SELF", "SELF_DECLARED", "ISOLATED-TEST-SIGNER"))
+    ):
+        report["approval_evidence_status"] = "FAIL"
+        errors.append(
+            f"APPROVAL_EVIDENCE_FORGED_SELF_OR_AI_APPROVER: approver={approver!r}, approval_source={approval_source!r}"
+        )
+        return report
+
     verified_decs: list[str] = []
     bad_decs: list[str] = []
     for dec_id in REQUIRED_EFFECTIVE_DECISIONS:
@@ -3660,7 +3695,7 @@ def main(argv: list[str] | None = None) -> int:
             else args.case_ownership_manifest
         )
         ok_cm, res_cm, cm_err = _validate_tool_config_path(
-            cm_cand, label="CLI_CASE_OWNERSHIP_MANIFEST", forbid_artifacts=False
+            cm_cand, label="CLI_CASE_OWNERSHIP_MANIFEST", forbid_artifacts=(ev_root is not None)
         )
         if not ok_cm or res_cm is None:
             boundary_errors.append(f"CLI_INPUT_INVALID [case-ownership-manifest]: {cm_err}")
@@ -3670,6 +3705,17 @@ def main(argv: list[str] | None = None) -> int:
     supplement, _, _ = _load_controlled_cli_json(args.supplement, "supplement")
     approval_trace, _, _ = _load_controlled_cli_json(args.approval_traceability_json, "approval-traceability-json")
     listeners, _, _ = _load_controlled_cli_json(args.listeners_json, "listeners-json")
+
+    for flag_label, loaded_obj in (
+        ("sha256-manifest", digests),
+        ("case-ownership-manifest", case_ownership_manifest),
+        ("supplement", supplement),
+        ("approval-traceability-json", approval_trace),
+    ):
+        if loaded_obj is not None and not isinstance(loaded_obj, dict):
+            boundary_errors.append(
+                f"CLI_INPUT_INVALID [{flag_label}]: JSON root must be an object (dict), got {type(loaded_obj).__name__}"
+            )
 
     orig_m5_resolved_arg = args.original_m5
     if args.original_m5 is not None and ev_root is not None:
@@ -3696,16 +3742,27 @@ def main(argv: list[str] | None = None) -> int:
 
     assert resolved_snap is not None
     snapshot = json.loads(resolved_snap.read_text(encoding="utf-8"))
+    if not isinstance(snapshot, dict):
+        report = _build_cli_boundary_failure_report(
+            [f"CLI_INPUT_INVALID [snapshot]: JSON root must be an object (dict), got {type(snapshot).__name__}"]
+        )
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print("physical_evidence_status=FAIL")
+            print("formal_cutover_certification_status=FAIL")
+            print("overall_cutover_certified=False")
+        return 1
 
     report = validate_cutover_evidence(
         snapshot=snapshot,
         evidence_root=ev_root,
-        evidence_digests=digests if isinstance(digests, dict) else None,
-        supplement_record=supplement if isinstance(supplement, dict) else None,
+        evidence_digests=digests,
+        supplement_record=supplement,
         original_m5_path=orig_m5_resolved_arg,
         listener_observations=listeners,
-        approval_traceability=approval_trace if isinstance(approval_trace, dict) else None,
-        case_ownership_manifest=case_ownership_manifest if isinstance(case_ownership_manifest, dict) else None,
+        approval_traceability=approval_trace,
+        case_ownership_manifest=case_ownership_manifest,
         schema_path=resolved_schema,
     )
 

@@ -2,13 +2,13 @@
 
 ```text
 STANDARD_ID=STD-002
-VERSION=2.0.0
-TARGET_STANDARDS_RELEASE=v3.2.0
+VERSION=2.1.0
+TARGET_STANDARDS_RELEASE=v3.3.0
 RELEASE_STATUS=RELEASED
 STATUS=ACTIVE
 SCOPE=开发机所有共享 AI 基础设施、推理代理、独立 Vault 凭据属主、个人知识服务与数据存储资源
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-17
+LAST_UPDATED=2026-12-20
 SCHEMA_REF=schemas/resource.schema.json, schemas/shared-infra-ownership-transition.schema.json
 MIGRATION_GUIDE=docs/migration/MIGRATION-GUIDE-SHARED-AI-INFRA-OWNERSHIP-v3.2.0.md
 ```
@@ -197,7 +197,7 @@ AI-HUB 负责共享模型、项目额度、路由及执行归因，负责独立 
 
 ---
 
-## 7. 分布式云锚点、无状态算力节点与双 PC Local CPA 默认拓扑退役扩展契约 (`v3.3.0` 候选演进)
+## 7. 分布式云锚点、无状态算力节点与双 PC Local CPA 默认拓扑退役扩展契约 (`v3.3.0` 扩展契约)
 
 为支持多终端间歇在线、异构算力与移动热点计费网络场景，本节将治理模式与物理部署拓扑正交解耦，并在保持第 1–6 节全部既有属主与安全红线 100% 不变的前提下定义分布式扩展契约：
 

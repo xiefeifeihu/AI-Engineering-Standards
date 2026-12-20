@@ -4,9 +4,13 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 
 ## [Unreleased]
 
-> TARGET_CANDIDATE_VERSION=3.3.0 | RELEASE_STATUS=CANDIDATE | CURRENT_RELEASED_VERSION=3.2.2 | CURRENT_RELEASED_TAG=v3.2.2 | D2_STATUS=PENDING | OWNER_APPROVAL=PENDING | TASK_ID=Std-033-CONSOLIDATE-V330-COLLAB-AND-CLOUD-ANCHOR-RELEASE
+_No unreleased changes._
 
-### Candidate Consolidation Summary (`v3.3.0` Minor Non-Breaking Extension — Pending ChatGPT D2 Review & Owner Approval)
+## [3.3.0] - 2026-12-20
+
+> RELEASE_STATUS=RELEASED | VERSION=3.3.0 | TAG=v3.3.0 | RELEASE_PROFILE=PERSONAL_LOCAL | TASK_ID=Std-033-CONSOLIDATE-V330-COLLAB-AND-CLOUD-ANCHOR-RELEASE
+
+### Consolidated Minor Non-Breaking Release (`v3.3.0`)
 
 - **Std-030 切换认证完整性补强 (`F04`–`F11`，来源 `876cdfa` + `9303b51` 完整保留并加固)**：
   - **监听观测完整性与网桥分类 (`F04` / `F07`, `tools/check-shared-inference.py`, `tools/validate_shared_infra_cutover.py`, `STD-002` §3–§4)**：强制校验 `collected_at`、`collector`、覆盖 `18317`/`18318` 的 `scan_scope`、`collection_status=COMPLETE` 与 `listeners`，严格区分 8 种观测状态（含 `VERIFIED_ZERO_LISTENERS`、`NOT_COLLECTED`、`UNPROVEN_EMPTY_LIST`、`PARTIAL_COLLECTION`、`COLLECTION_FAILED`、`VERIFIED_LEGACY_DOCKER_BRIDGE`、`CONFIRMED_SSH_TUNNEL`、`UNVERIFIED_OR_INVALID_TARGET`）；部分采集中若已观测到 `18317` SSH 隧道或非法转发保持 `FAIL` 不降级；拦截已退役 `18318 -> 18317` 转发，兼容无监听清退终态。
@@ -22,12 +26,13 @@ All notable changes to the AI Engineering Standards baseline are documented in t
 - **Std-033 `PERSONAL_LOCAL` 云锚点远端发布回滚、探索式真实用户旅程验收与 `v3.2.x` 兼容保障 (`STD-032` §1.3.3, `STD-015` §6, `STD-031` §5.3, `tools/validate_personal_local.py`)**：
   - **云锚点八步远端发布与五态终态 (`STD-032` §1.3.3)**：定义 8 步最小发布链、7 字段不可变发布身份（拒绝裸 `:latest`/`:prev`）、单写者发布互斥锁、受控私网与强制主机身份校验（禁止 `StrictHostKeyChecking=no`）、诚实切流影响声明、5 要素可核验回滚点、数据库不可逆迁移护栏、线上真实入口验收铁律及 5 类终态严格区分（`RELEASE_FAILED_ROLLED_BACK` 回滚成功严禁冒充 `RELEASE_SUCCEEDED`）。
   - **探索式真实用户旅程 Playwright 验收 (`STD-015` §6)**：要求从真实可见 UI 入口出发（API 仅限前置准备与独立复核）、验证业务终态与刷新持久化/幂等、**零假离线卡片**（`ONLINE`/`OFFLINE`/`UNKNOWN`/`STALE`/`UNAUTHORIZED` 附观测主体/时间/来源）、**零跨机回环死链**（区分远程服务端错误 `127.0.0.1`/`localhost`/`::1` 与本机回环 mTLS/本地 Agent 合法语义）、**零未收口挂起配额**、12 类风险探索反例（无相关能力可附据标记 `NOT_APPLICABLE`）、零未授权付费安全生产验收及 8 字段最小脱敏证据。
-  - **`v3.3.0` Minor 非破坏性兼容与待执行正式签发清单**：`v3.2.x` 既有合法记录 100% 原样通过，同时拦截省略版本字段的门禁降级绕过。当前保持 `VERSION=3.2.2`、`standards.lock.json` 与 `v3.2.0`/`v3.2.1`/`v3.2.2` 历史附注 Tag 不变；待 ChatGPT `D2` 独立评审通过且 Owner 正式批准后，再执行正式发版动作（推进 `VERSION` 至 `3.3.0`、将 `[Unreleased]` 晋升为 `[3.3.0]`、合入 `main` 触发双平台 Main CI 自动签发 `v3.3.0` 附注 Tag、收口 `docs/release-evidence/v3.3.0.json` 与自锁及下游自愿升级）。
+  - **`v3.3.0` Minor 非破坏性兼容与向后兼容验证**：`v3.2.x` 既有合法记录 100% 原样通过（`deep_diff_schema` 相对 `v3.2.2` `breaking_changes=[]`），同时拦截省略版本字段或切换部署目标枚举的门禁降级绕过，保留 `v3.2.0`、`v3.2.1`、`v3.2.2` 历史不可变附注 Tag 原样不变。
 - **Std-033 候选 D2 独立评审发现项全量闭环 (`D2-F01`–`D2-F05`)**：
   - **`D2-F01`（P0 双平台 CI 自锁测试隔离）**：在 `tests/test_baseline_sync_and_approval_governance.py` 使用隔离合成 Git bare remote + 无本地 `refs/heads/main` 功能分支及 `detached HEAD` 夹具复现并闭环自仓先序 Tag CI 失败自愈逻辑，严格保留消费端 `BLOCK`、Tag 漂移 `BLOCK`、`main` 缺失 `NOT_VERIFIABLE` 与离线不伪造 `self_ci_deadlock_bypass`。
   - **`D2-F02`（P0 Windows 8.3 短长路径规范化与重解析点防逃逸）**：在 `tools/validate_shared_infra_cutover.py` 分离词法校验与 Win32 `GetLongPathNameW` 无跟随长路径归一化，解决 `RUNNER~1` vs `runneradmin` 误判 `OUTSIDE_EVIDENCE_ROOT`，同时完整保留逐段 Symlink/NTFS Junction/Reparse Point 拦截、兄弟前缀防护、跨盘/`..` 越界阻断与未创建输出目标父目录核验。
   - **`D2-F03`（P1 热点并发分块预算原子占用与双向去重）**：在 `tools/hotspot_traffic_guard.py` 同一受控临界区与文件锁事务内完成 `next_chunk_bytes` 预算复核与分块占用（阻断并发越过十进制 `500,000,000 B` 上限及同流零进展重复授权），消除分块未发送预留泄漏、NIC 累计增量与任务结算重复计费，以及北京时间零点跨日、快照重启与 `METERED_HOTSPOT <-> UNMETERED` 切换失真。
   - **`D2-F04` & `D2-F05`（P1/P2 云锚点发布证据贯穿一致性、3-2-1 物理故障域剥离与结构化步骤角色）**：同步加固 `tools/validate_personal_local.py`、`schemas/release-engineering.schema.json` 与 `STD-032` §1.3.2–§1.3.3，阻断 `deployment_target` 跨层静默降级与显式 `LOCAL_WSL` 绕过远程部署门禁（兼容 `v3.2.x` 纯本地及辅助 SSH Git/备份流程），强制 `CLOUD_CONTROL_ANCHOR` 四项连接安全常量，拦截提交链冲突、扩展浮动标签、回滚镜像碰撞、非成功终态标 `PASS` 及候选/回环环境冒充线上终验，并在 `evaluate_encrypted_backup_321_contract()` 严格剥离物理存储介质、独立故障域、逻辑存储层、独立主机与异地隔离。
+  - **发版前终审加固 (`D2-NEW-01`–`D2-NEW-11` & CI 瞬时错误容错)**：为 `TaskBudgetTracker` 增加任务级因果 `nic_attributed_ceiling_tx/rx_bytes` 阻断跨任务与空闲检查点后的 OS 网卡增量补贴；统一本地目标（含 `LINUX_CONTAINER`）与远程目标（`CLOUD_CONTROL_ANCHOR` / `CONTROLLED_REMOTE_DEPLOYMENT`）防降级门禁；强制所有自动升档 `TIER_2_INFRA_OR_COST` 触发项校验 `owner_step2_approval` 并拒绝 AI 审阅者替代 Owner 签批；对齐 `schemas/runtime-acceptance.schema.json` 与 Python 校验器（`environment_tier`、`live_inference_claimed`、非零摘要、12 类唯一反例与场景 `PASS`）；加固 `resolve_runtime_standards_identity` 损坏 `trusted_artifact_manifest` 阻断、`validate_shared_infra_cutover.py` 自签批与异常 CLI JSON 拦截、`check-shared-inference.py` `--cpa-local-desired-state RETIRED` 与受控自定义私有 HTTPS 选项、`release_evidence.py` GitHub API 瞬时 `HTTP 502/503/504/429` 有界重试，以及 `AGENTS.md`/`CLAUDE.md`/`GEMINI.md` 薄引用和规范头部同步。
 
 ## [3.2.2] - 2026-12-17
 

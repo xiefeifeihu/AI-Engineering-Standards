@@ -1231,6 +1231,93 @@ class TestStd032DistributedCloudAnchorAndHotspotContract(unittest.TestCase):
         self.assertFalse(res_n6.valid)
         self.assertTrue(any("INSUFFICIENT_INDEPENDENT_HOSTS" in v for v in res_n6.violations), res_n6.violations)
 
+    def test_section7_d2_new_03_08_cross_task_nic_ceiling_800mb_poc_and_backup_edge_hardening(self) -> None:
+        """D2-NEW-03 & D2-NEW-08: Prevent cross-task pre-claim NIC delta subsidy (800 MB PoC) and fail-open backup edges."""
+        t0 = datetime(2026, 12, 20, 4, 0, 0, tzinfo=timezone.utc)
+        hp = _valid_hotspot_probe()
+        tracker = HotspotBudgetTracker("xffhj-nic-ceiling-guard", t0)
+
+        # Anchor initial NIC baseline at 0
+        tracker.record_nic_counter_sample(t0, 0, 0, hp, nic_boot_epoch="boot-ceil-1")
+
+        # 1. tiny-A claims 10 KB on METERED_HOTSPOT at t+1s
+        c_tiny = tracker.try_claim_task("tiny-A", 5_000, 5_000, t0 + timedelta(seconds=1), hp)
+        self.assertTrue(c_tiny.accepted)
+
+        # 2. OS/non-worker process consumes 400,000,000 B on hotspot at t+2s
+        d_nic = tracker.record_nic_counter_sample(
+            t0 + timedelta(seconds=2), 400_000_000, 0, hp, nic_boot_epoch="boot-ceil-1"
+        )
+        self.assertEqual(d_nic.used_bytes, 400_000_000)
+
+        # 3. Post-NIC-sample task big-1 claims and settles 90,000,000 B (had ZERO bytes in t+2s's NIC sample!)
+        c_big1 = tracker.try_claim_task("big-1", 90_000_000, 0, t0 + timedelta(seconds=3), hp)
+        self.assertTrue(c_big1.accepted)
+        s_big1 = tracker.settle_task("big-1", 90_000_000, 0, t0 + timedelta(seconds=4), hp)
+        # Must NOT absorb t+2s's pre-claim NIC delta; used_bytes must advance to 490,000,000 B!
+        self.assertEqual(s_big1.used_bytes, 490_000_000)
+
+        # 4. Subsequent 90 MB task big-2 MUST be rejected because 490M + 10KB + 90M > 500,000,000 B!
+        c_big2 = tracker.try_claim_task("big-2", 90_000_000, 0, t0 + timedelta(seconds=5), hp)
+        self.assertFalse(c_big2.accepted)
+        self.assertIn("REJECT_ESTIMATED_TASK_OVER_REMAINING_BUDGET", c_big2.reason)
+
+        # 5. Single-task idle checkpoint (`obs=0` after OS NIC delta) clamps its NIC ceiling to 0
+        tracker2 = HotspotBudgetTracker("xffhj-idle-checkpoint", t0)
+        tracker2.record_nic_counter_sample(t0, 0, 0, hp, nic_boot_epoch="boot-ceil-2")
+        self.assertTrue(tracker2.try_claim_task("run-idle", 60_000_000, 0, t0 + timedelta(seconds=1), hp).accepted)
+        tracker2.record_nic_counter_sample(
+            t0 + timedelta(seconds=2), 400_000_000, 0, hp, nic_boot_epoch="boot-ceil-2"
+        )
+        # At t+3s, run-idle reports obs=0 (proving 0 bytes of t+2s's 400M NIC delta belonged to run-idle) and requests 50M
+        rc_idle = tracker2.recheck_midstream_transfer(
+            "run-idle", 0, 0, 50_000_000, t0 + timedelta(seconds=3), hp
+        )
+        self.assertTrue(rc_idle.allow_continue)
+        s_idle = tracker2.settle_task("run-idle", 50_000_000, 0, t0 + timedelta(seconds=4), hp)
+        self.assertEqual(s_idle.used_bytes, 450_000_000)
+
+        # 6. D2-NEW-08: Missing/unknown pc_cold_mirror_pull.network_cost_mode, missing offsite site_id, wired BSSID spoof, empty Wi-Fi adapter
+        bad_cold_mode = _valid_321_backup_record()
+        del bad_cold_mode["pc_cold_mirror_pull"]["network_cost_mode"]
+        ev_cold = evaluate_encrypted_backup_321_contract(bad_cold_mode)
+        self.assertFalse(ev_cold.valid)
+        self.assertTrue(
+            any("INVALID_OR_MISSING_COLD_PULL_NETWORK_MODE" in v for v in ev_cold.violations),
+            ev_cold.violations,
+        )
+
+        bad_offsite_no_site = _valid_321_backup_record()
+        bad_offsite_no_site["copies"][0]["site_id"] = "site-primary"
+        ev_site = evaluate_encrypted_backup_321_contract(bad_offsite_no_site)
+        self.assertFalse(ev_site.valid)
+        self.assertTrue(any("OFFSITE_COPY_MISSING_SITE_ID" in v for v in ev_site.violations), ev_site.violations)
+
+        # Wired adapter spoofing trusted BSSID on tether gateway subnet MUST still trigger veto!
+        wired_spoof = NetworkProbeSnapshot(
+            is_wired_ethernet=True,
+            adapter_description="Intel Ethernet Controller I225-V",
+            bssid="aa:bb:cc:dd:ee:01",
+            gateway_ip="172.20.10.1",
+            os_cost_type="Unrestricted",
+            risk_telemetry_complete=True,
+        )
+        dec_wired_spoof = evaluate_hotspot_guard(wired_spoof, trusted_router_bssids={"aa:bb:cc:dd:ee:01"})
+        self.assertEqual(dec_wired_spoof.network_cost_mode, "METERED_HOTSPOT")
+        self.assertTrue(dec_wired_spoof.veto_triggered)
+
+        # Wi-Fi probe with whitespace-only adapter_description MUST fail closed to METERED_HOTSPOT
+        wifi_blank_adapter = NetworkProbeSnapshot(
+            is_wired_ethernet=False,
+            adapter_description="   ",
+            ssid="xiefeifeihu-5G",
+            gateway_ip="192.168.1.1",
+            os_cost_type="Unrestricted",
+            risk_telemetry_complete=True,
+        )
+        dec_blank_wifi = evaluate_hotspot_guard(wifi_blank_adapter)
+        self.assertEqual(dec_blank_wifi.network_cost_mode, "METERED_HOTSPOT")
+
 
 if __name__ == "__main__":
     unittest.main()

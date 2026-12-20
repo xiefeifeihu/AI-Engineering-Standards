@@ -2341,37 +2341,12 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
         self.assertIn(res["remote_latest_status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1", "v3.2.2"))
-        if res["tag"] == "v3.2.2":
-            self.assertEqual(res["version"], "3.2.2")
+        self.assertGreaterEqual(parse_semver(res["version"]), (2, 11, 0))
+        self.assertEqual(res["tag"], f"v{res['version']}")
+        if parse_semver(res["version"]) >= (3, 0, 0):
             self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
             self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
             self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
-        elif res["tag"] == "v3.2.1":
-            self.assertEqual(res["version"], "3.2.1")
-            self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
-            self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
-            self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
-        elif res["tag"] == "v3.2.0":
-            self.assertEqual(res["version"], "3.2.0")
-            self.assertEqual(res["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
-            self.assertEqual(res["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
-        elif res["tag"] == "v3.1.0":
-            self.assertEqual(res["version"], "3.1.0")
-            self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
-            self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
-        elif res["tag"] == "v3.0.2":
-            self.assertEqual(res["version"], "3.0.2")
-            self.assertEqual(res["peeled_commit"], "0c1b48a1a6ac2f205ca77b2c34665704f44044f6")
-            self.assertEqual(res["tag_object_sha"], "56578f1b790ea4356cb671cdf1e3348cbd85f9ca")
-        elif res["tag"] == "v3.0.1":
-            self.assertEqual(res["version"], "3.0.1")
-            self.assertEqual(res["peeled_commit"], "4facfdcd17a3003f04e7deaa3dbdcb320ff82afa")
-            self.assertEqual(res["tag_object_sha"], "a712e1689dbd62dc87ecb166e60cc17b6c7fa1c4")
-        elif res["tag"] == "v3.0.0":
-            self.assertEqual(res["version"], "3.0.0")
-            self.assertEqual(res["peeled_commit"], "8b223019c254e0edeb94576b94af46c1e48b0316")
-            self.assertEqual(res["tag_object_sha"], "8256bb384e62894219db0992a2cb57e16d4fa8cd")
         else:
             self.assertEqual(res["version"], "2.11.0")
             self.assertEqual(res["tag_object_sha"], BASELINE_TAG_OBJ)
@@ -4072,37 +4047,12 @@ COMMIT_HASH=4538b8ba29cb9413782c4197e73bddab64849d82
             ci_status_override="PASS",
         )
         self.assertIn(res["status"], ("PASS", "NOT_VERIFIABLE"))
-        self.assertIn(res["tag"], ("v2.11.0", "v3.0.0", "v3.0.1", "v3.0.2", "v3.1.0", "v3.2.0", "v3.2.1", "v3.2.2"))
-        if res["tag"] == "v3.2.2":
-            self.assertEqual(res["version"], "3.2.2")
+        self.assertGreaterEqual(parse_semver(res["version"]), (2, 11, 0))
+        self.assertEqual(res["tag"], f"v{res['version']}")
+        if parse_semver(res["version"]) >= (3, 0, 0):
             self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
             self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
             self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
-        elif res["tag"] == "v3.2.1":
-            self.assertEqual(res["version"], "3.2.1")
-            self.assertRegex(res["peeled_commit"], r"^[0-9a-f]{40}$")
-            self.assertRegex(res["tag_object_sha"], r"^[0-9a-f]{40}$")
-            self.assertNotEqual(res["peeled_commit"], res["tag_object_sha"])
-        elif res["tag"] == "v3.2.0":
-            self.assertEqual(res["version"], "3.2.0")
-            self.assertEqual(res["peeled_commit"], "837a2f00756905aceb902afb47dc36e248578bc3")
-            self.assertEqual(res["tag_object_sha"], "dc4d2e088a539a057113d6f11de50cbb867c265c")
-        elif res["tag"] == "v3.1.0":
-            self.assertEqual(res["version"], "3.1.0")
-            self.assertEqual(res["peeled_commit"], "a7fbbb90507519ac089ca9a805113e583d149249")
-            self.assertEqual(res["tag_object_sha"], "fae1ecb5a2d992acaedae2eccd3b175966d5966c")
-        elif res["tag"] == "v3.0.2":
-            self.assertEqual(res["version"], "3.0.2")
-            self.assertEqual(res["peeled_commit"], "0c1b48a1a6ac2f205ca77b2c34665704f44044f6")
-            self.assertEqual(res["tag_object_sha"], "56578f1b790ea4356cb671cdf1e3348cbd85f9ca")
-        elif res["tag"] == "v3.0.1":
-            self.assertEqual(res["version"], "3.0.1")
-            self.assertEqual(res["peeled_commit"], "4facfdcd17a3003f04e7deaa3dbdcb320ff82afa")
-            self.assertEqual(res["tag_object_sha"], "a712e1689dbd62dc87ecb166e60cc17b6c7fa1c4")
-        elif res["tag"] == "v3.0.0":
-            self.assertEqual(res["version"], "3.0.0")
-            self.assertEqual(res["peeled_commit"], "8b223019c254e0edeb94576b94af46c1e48b0316")
-            self.assertEqual(res["tag_object_sha"], "8256bb384e62894219db0992a2cb57e16d4fa8cd")
         else:
             self.assertEqual(res["version"], "2.11.0")
             self.assertEqual(res["tag_object_sha"], BASELINE_TAG_OBJ)

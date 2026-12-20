@@ -2,11 +2,11 @@
 
 ```text
 STANDARD_ID=STD-034
-VERSION=3.1.0
+VERSION=3.3.0
 STATUS=ACTIVE
 SCOPE=全平台受管工程仓库 (AI-Engineering-Hub, AI-Engineering-Standards, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-18
+LAST_UPDATED=2026-12-20
 SCHEMA_REF=schemas/standards-lock.schema.json, schemas/documentation-approval.schema.json, schemas/test-coverage-verification.schema.json
 ```
 

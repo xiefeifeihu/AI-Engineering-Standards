@@ -1245,6 +1245,141 @@ class TestV330CloudReleaseAndPlaywrightE2EContract(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(local_proj_explicit, spoof_backup_cmd)
 
+    def test_14_d2_new_02_04_06_linux_container_controlled_remote_tier2_step2_and_runtime_schema_parity(self) -> None:
+        """D2-NEW-02, D2-NEW-04 & D2-NEW-06: Block LINUX_CONTAINER / CONTROLLED_REMOTE_DEPLOYMENT anti-downgrade bypass,
+        require owner_step2_approval on all escalated TIER_2 triggers with strict AI vs Owner role separation,
+        and align runtime-acceptance.schema.json with validate_personal_local.py.
+        """
+        # 1. D2-NEW-02a: LINUX_CONTAINER smuggling remote SSH deploy without cloud_anchor_release MUST block
+        local_proj = make_legacy_v32x_local_project()
+        lc_bypass = make_legacy_v32x_local_record(ui_changed=True)
+        lc_bypass["deployment_target"] = "LINUX_CONTAINER"
+        for run in lc_bypass["runs"]:
+            if run["name"] == "deploy":
+                run["command"] = "ssh deploy@oci-161.private 'docker compose up -d'"
+        with self.assertRaises(ValueError):
+            validate(local_proj, lc_bypass)
+
+        # 2. D2-NEW-02b: CONTROLLED_REMOTE_DEPLOYMENT without cloud_anchor_release or Playwright (when ui_changed=True) MUST block
+        crd_no_cloud = make_legacy_v32x_local_record(ui_changed=True)
+        crd_no_cloud["deployment_target"] = "CONTROLLED_REMOTE_DEPLOYMENT"
+        with self.assertRaises(ValueError):
+            validate(local_proj, crd_no_cloud)
+        self.assertFalse(
+            self.rel_v330_gate.is_valid(
+                {
+                    "release_profile": "PERSONAL_LOCAL",
+                    "pipeline_status": "PASS",
+                    "deployment_target": "CONTROLLED_REMOTE_DEPLOYMENT",
+                }
+            )
+        )
+
+        # Valid CONTROLLED_REMOTE_DEPLOYMENT with full cloud_anchor_release + remote Playwright passes, but public exposure / loopback blocks!
+        proj_crd, rec_crd = make_valid_v330_cloud_record()
+        proj_crd.pop("deployment_target")
+        rec_crd["deployment_target"] = "CONTROLLED_REMOTE_DEPLOYMENT"
+        rec_crd["cloud_anchor_release"]["release_identity"]["deployment_target"] = "CONTROLLED_REMOTE_DEPLOYMENT"
+        rec_crd["cloud_anchor_release"]["release_mutex"]["deployment_target"] = "CONTROLLED_REMOTE_DEPLOYMENT"
+        validate(proj_crd, rec_crd)
+
+        crd_pub = copy.deepcopy(rec_crd)
+        crd_pub["cloud_anchor_release"]["remote_connection"]["public_exposure_required"] = True
+        with self.assertRaises(ValueError):
+            validate(proj_crd, crd_pub)
+
+        crd_loopback_pw = copy.deepcopy(rec_crd)
+        crd_loopback_pw["playwright_user_journey_acceptance"]["access_topology"] = "LOCAL_LOOPBACK"
+        with self.assertRaises(ValueError):
+            validate(proj_crd, crd_loopback_pw)
+
+        # 3. D2-NEW-04: Escalated TIER_2 triggers (even with AUTO_RELEASE_ON_VERIFY_PASS=false) MUST require owner_step2_approval,
+        #    and ChatGPT / AI_APPROVED MUST NEVER pass as owner_step2_approval or owner_approval!
+        proj_cloud, rec_cloud = make_valid_v330_cloud_record()
+        for trigger_field, trigger_val in (
+            ("host_systemd_modified", True),
+            ("host_network_modified", True),
+            ("cross_repo_modified", True),
+            ("real_paid_model_calls", 2),
+            ("official_public_tag_issued", True),
+        ):
+            esc_no_step2 = copy.deepcopy(rec_cloud)
+            esc_no_step2["task_header"]["AUTO_RELEASE_ON_VERIFY_PASS"] = "false"
+            esc_no_step2["auto_released"] = False
+            esc_no_step2[trigger_field] = trigger_val
+            with self.subTest(missing_step2=trigger_field), self.assertRaises(ValueError):
+                validate(proj_cloud, esc_no_step2)
+
+            # AI reviewer attempting to sign owner_step2_approval MUST block
+            esc_ai_step2 = copy.deepcopy(esc_no_step2)
+            esc_ai_step2["owner_step2_approval"] = {
+                "approver": "ChatGPT",
+                "reviewer_type": "INDEPENDENT_AI_REVIEWER",
+                "status": "AI_APPROVED",
+                "evidence_ref": "docs/reviews/d2-review.json",
+            }
+            with self.subTest(ai_forged_step2=trigger_field), self.assertRaises(ValueError):
+                validate(proj_cloud, esc_ai_step2)
+
+            # Genuine Owner Step-2 approval passes cleanly
+            esc_owner_ok = copy.deepcopy(esc_no_step2)
+            esc_owner_ok["owner_step2_approval"] = {
+                "approver": "xiefeifeihu",
+                "reviewer_type": "REPOSITORY_OWNER",
+                "status": "OWNER_APPROVED",
+                "evidence_ref": "docs/reviews/owner-step2.json",
+            }
+            validate(proj_cloud, esc_owner_ok)
+
+        # 4. D2-NEW-06: runtime-acceptance.schema.json parity with Python validator
+        valid_runtime_acc = {
+            "runtime_acceptance": True,
+            "service": "AI-Engineering-Hub",
+            "version": "0.23.0",
+            "commit": SHA_TARGET,
+            "build_commit": SHA_TARGET,
+            "checks_total": 12,
+            "checks_pass": 12,
+            "checks_fail": 0,
+            "failed_components": [],
+            "deployment_target": "CLOUD_CONTROL_ANCHOR",
+            "entry_kind": "LIVE_PRODUCTION_ENTRY",
+            "evidence_origin": "LIVE_PRODUCTION",
+            "terminal_release_state": "RELEASE_SUCCEEDED",
+            "playwright_user_journey_acceptance": dict(
+                make_valid_playwright_journey(topology="REMOTE_PRIVATE_OR_CLOUD"),
+                environment_tier="LIVE_PRODUCTION",
+                live_inference_claimed=False,
+            ),
+        }
+        self.assertTrue(self.run_v330_gate.is_valid(valid_runtime_acc))
+
+        # All-zero trusted_artifact_digest MUST fail schema
+        bad_zero_dig = copy.deepcopy(valid_runtime_acc)
+        bad_zero_dig["runtime_identity"] = {
+            "standards_verification_status": "UNVERIFIABLE_NO_GIT",
+            "trusted_artifact_digest": "sha256:" + "0" * 64,
+        }
+        self.assertFalse(self.run_v330_gate.is_valid(bad_zero_dig))
+
+        # Duplicate discovery_counterexamples or failed scenario actual_result MUST fail v330_runtime_acceptance_gate
+        bad_dup_ce = copy.deepcopy(valid_runtime_acc)
+        bad_dup_ce["playwright_user_journey_acceptance"]["discovery_counterexamples"] = [
+            {"category": "slow_response", "status": "NOT_APPLICABLE", "justification_or_evidence": "Duplicate spoof"}
+            for _ in range(12)
+        ]
+        self.assertFalse(self.run_v330_gate.is_valid(bad_dup_ce))
+
+        bad_fail_sc = copy.deepcopy(valid_runtime_acc)
+        bad_fail_sc["playwright_user_journey_acceptance"]["scenarios"][0]["actual_result"] = "FAIL: HTTP 500"
+        self.assertFalse(self.run_v330_gate.is_valid(bad_fail_sc))
+
+        # MOCK_DECLARED claiming live_inference_claimed=True MUST fail schema
+        bad_mock_claim = copy.deepcopy(valid_runtime_acc)
+        bad_mock_claim["playwright_user_journey_acceptance"]["production_safety"]["inference_mode"] = "MOCK_DECLARED"
+        bad_mock_claim["playwright_user_journey_acceptance"]["live_inference_claimed"] = True
+        self.assertFalse(self.run_v330_gate.is_valid(bad_mock_claim))
+
 
 if __name__ == "__main__":
     unittest.main()

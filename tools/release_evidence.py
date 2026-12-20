@@ -652,6 +652,17 @@ def _sanitize_error_message(msg: str, token: Optional[str] = None) -> str:
     )
 
 
+_TRANSIENT_GITHUB_ERROR_RE = re.compile(
+    r"(HTTP\s+(?:429|502|503|504)\b|502\s+Bad\s+Gateway|503\s+Service\s+Unavailable|"
+    r"504\s+Gateway\s+Timeout|TLS\s+handshake\s+timeout|Connection\s+reset|timed\s+out)",
+    re.IGNORECASE,
+)
+
+
+def _is_transient_github_error(msg: str) -> bool:
+    return bool(msg and _TRANSIENT_GITHUB_ERROR_RE.search(msg))
+
+
 def _query_run_via_api(
     repo: str,
     run_id: str,
@@ -671,19 +682,28 @@ def _query_run_via_api(
     run_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}"
     jobs_url = f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs"
 
-    try:
-        req = urllib.request.Request(run_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            run_data = json.loads(resp.read().decode("utf-8"))
+    last_err = ""
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(run_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                run_data = json.loads(resp.read().decode("utf-8"))
 
-        req_jobs = urllib.request.Request(jobs_url, headers=headers)
-        with urllib.request.urlopen(req_jobs, timeout=timeout) as resp:
-            jobs_data = json.loads(resp.read().decode("utf-8"))
+            req_jobs = urllib.request.Request(jobs_url, headers=headers)
+            with urllib.request.urlopen(req_jobs, timeout=timeout) as resp:
+                jobs_data = json.loads(resp.read().decode("utf-8"))
 
-        run_data["jobs"] = jobs_data.get("jobs", [])
-        return True, run_data, ""
-    except Exception as e:
-        return False, None, _sanitize_error_message(str(e), tok)
+            run_data["jobs"] = jobs_data.get("jobs", [])
+            return True, run_data, ""
+        except Exception as e:
+            last_err = _sanitize_error_message(str(e), tok)
+            if attempt < 2 and _is_transient_github_error(last_err):
+                import time
+
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, None, last_err
+    return False, None, last_err
 
 
 def _query_run_via_gh(
@@ -691,39 +711,54 @@ def _query_run_via_gh(
     run_id: str,
     timeout: int = 10,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    try:
-        cmd_run = ["gh", "api", f"repos/{repo}/actions/runs/{run_id}"]
-        res_run = subprocess.run(
-            cmd_run,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        if res_run.returncode != 0 or not res_run.stdout.strip():
-            return False, None, _sanitize_error_message(res_run.stderr or "gh api run query failed")
+    last_err = ""
+    for attempt in range(3):
+        try:
+            cmd_run = ["gh", "api", f"repos/{repo}/actions/runs/{run_id}"]
+            res_run = subprocess.run(
+                cmd_run,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            if res_run.returncode != 0 or not res_run.stdout.strip():
+                last_err = _sanitize_error_message(res_run.stderr or "gh api run query failed")
+                if attempt < 2 and _is_transient_github_error(last_err):
+                    import time
 
-        run_data = json.loads(res_run.stdout)
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                return False, None, last_err
 
-        cmd_jobs = ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs"]
-        res_jobs = subprocess.run(
-            cmd_jobs,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        if res_jobs.returncode == 0 and res_jobs.stdout.strip():
-            jobs_data = json.loads(res_jobs.stdout)
-            run_data["jobs"] = jobs_data.get("jobs", [])
-        else:
-            run_data["jobs"] = []
+            run_data = json.loads(res_run.stdout)
 
-        return True, run_data, ""
-    except Exception as e:
-        return False, None, _sanitize_error_message(str(e))
+            cmd_jobs = ["gh", "api", f"repos/{repo}/actions/runs/{run_id}/jobs"]
+            res_jobs = subprocess.run(
+                cmd_jobs,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            if res_jobs.returncode == 0 and res_jobs.stdout.strip():
+                jobs_data = json.loads(res_jobs.stdout)
+                run_data["jobs"] = jobs_data.get("jobs", [])
+            else:
+                run_data["jobs"] = []
+
+            return True, run_data, ""
+        except Exception as e:
+            last_err = _sanitize_error_message(str(e))
+            if attempt < 2 and _is_transient_github_error(last_err):
+                import time
+
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, None, last_err
+    return False, None, last_err
 
 
 def _query_pr_via_api(
@@ -744,16 +779,30 @@ def _query_pr_via_api(
     }
     pr_url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}"
 
-    try:
-        req = urllib.request.Request(pr_url, headers=headers)
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            pr_data = json.loads(resp.read().decode("utf-8"))
-        return True, pr_data, ""
-    except urllib.error.HTTPError as e:
-        status_code = e.code
-        return False, None, _sanitize_error_message(f"HTTP {status_code}: {e.reason}", tok)
-    except Exception as e:
-        return False, None, _sanitize_error_message(str(e), tok)
+    last_err = ""
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(pr_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                pr_data = json.loads(resp.read().decode("utf-8"))
+            return True, pr_data, ""
+        except urllib.error.HTTPError as e:
+            last_err = _sanitize_error_message(f"HTTP {e.code}: {e.reason}", tok)
+            if attempt < 2 and _is_transient_github_error(last_err):
+                import time
+
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, None, last_err
+        except Exception as e:
+            last_err = _sanitize_error_message(str(e), tok)
+            if attempt < 2 and _is_transient_github_error(last_err):
+                import time
+
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, None, last_err
+    return False, None, last_err
 
 
 def _query_pr_via_gh(
@@ -761,23 +810,38 @@ def _query_pr_via_gh(
     pr_number: int | str,
     timeout: int = 10,
 ) -> Tuple[bool, Optional[Dict[str, Any]], str]:
-    try:
-        cmd_pr = ["gh", "api", f"repos/{repo}/pulls/{pr_number}"]
-        res_pr = subprocess.run(
-            cmd_pr,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-        )
-        if res_pr.returncode != 0 or not res_pr.stdout.strip():
-            return False, None, _sanitize_error_message(res_pr.stderr or "gh api pr query failed")
+    last_err = ""
+    for attempt in range(3):
+        try:
+            cmd_pr = ["gh", "api", f"repos/{repo}/pulls/{pr_number}"]
+            res_pr = subprocess.run(
+                cmd_pr,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+            )
+            if res_pr.returncode != 0 or not res_pr.stdout.strip():
+                last_err = _sanitize_error_message(res_pr.stderr or "gh api pr query failed")
+                if attempt < 2 and _is_transient_github_error(last_err):
+                    import time
 
-        pr_data = json.loads(res_pr.stdout)
-        return True, pr_data, ""
-    except Exception as e:
-        return False, None, _sanitize_error_message(str(e))
+                    time.sleep(0.5 * (attempt + 1))
+                    continue
+                return False, None, last_err
+
+            pr_data = json.loads(res_pr.stdout)
+            return True, pr_data, ""
+        except Exception as e:
+            last_err = _sanitize_error_message(str(e))
+            if attempt < 2 and _is_transient_github_error(last_err):
+                import time
+
+                time.sleep(0.5 * (attempt + 1))
+                continue
+            return False, None, last_err
+    return False, None, last_err
 
 
 def verify_git_tag(

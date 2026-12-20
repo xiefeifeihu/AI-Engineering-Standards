@@ -5559,53 +5559,94 @@ def resolve_runtime_standards_identity(
 
     # Helper to verify trusted read-only artifact digest manifest (no Git required!)
     def _try_trusted_artifact_manifest() -> bool:
-        if not isinstance(trusted_artifact_manifest, dict):
+        if trusted_artifact_manifest is None:
             return False
+
+        def _fail_manifest(reason_code: str, err_detail: str, src_label: str = "TRUSTED_ARTIFACT_DIGEST") -> bool:
+            result["standards_source"] = src_label
+            result["standards_actual_commit"] = "UNVERIFIED"
+            result["standards_verification_status"] = "MISMATCH"
+            result["standards_verification_reason"] = reason_code
+            result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
+            result["drift_verification_status"] = "MISMATCH"
+            result["release_gate_satisfied"] = False
+            result["errors"].append(err_detail)
+            return True
+
+        if not isinstance(trusted_artifact_manifest, dict):
+            return _fail_manifest(
+                "INVALID_TRUSTED_ARTIFACT_MANIFEST",
+                "INVALID_TRUSTED_ARTIFACT_MANIFEST: expected dict",
+            )
         m_commit = str(trusted_artifact_manifest.get("commit_sha") or "").strip()
         files_map = trusted_artifact_manifest.get("files_sha256")
         m_source = str(trusted_artifact_manifest.get("source") or "TRUSTED_ARTIFACT_DIGEST").strip()
-        if not re.fullmatch(r"[0-9a-f]{40}", m_commit) or not isinstance(files_map, dict) or not files_map:
-            result["errors"].append("INVALID_TRUSTED_ARTIFACT_MANIFEST")
-            return False
+        if not re.fullmatch(r"[0-9a-f]{40}", m_commit) or m_commit == "0" * 40 or not isinstance(files_map, dict) or not files_map:
+            return _fail_manifest("INVALID_TRUSTED_ARTIFACT_MANIFEST", "INVALID_TRUSTED_ARTIFACT_MANIFEST", m_source)
         if not std_root.exists():
-            result["errors"].append(f"STANDARDS_ROOT_MISSING: {std_root}")
-            return False
+            return _fail_manifest("STANDARDS_ROOT_MISSING", f"STANDARDS_ROOT_MISSING: {std_root}", m_source)
         resolved_std = std_root.resolve()
         for rel_p, exp_sha in files_map.items():
-            rel_clean = str(rel_p).strip().replace("\\", "/")
-            if not rel_clean or rel_clean.startswith("/") or ".." in rel_clean.split("/"):
-                result["errors"].append(f"ARTIFACT_MANIFEST_INVALID_PATH: {rel_p!r}")
-                return False
+            raw_rel = str(rel_p).strip()
+            rel_clean = raw_rel.replace("\\", "/")
+            segments = rel_clean.split("/")
+            if (
+                not rel_clean
+                or "\x00" in raw_rel
+                or ":" in raw_rel
+                or rel_clean.startswith("/")
+                or any(seg in ("", ".", "..") for seg in segments)
+            ):
+                return _fail_manifest(
+                    "ARTIFACT_MANIFEST_INVALID_PATH",
+                    f"ARTIFACT_MANIFEST_INVALID_PATH: {rel_p!r}",
+                    m_source,
+                )
             exp_clean = str(exp_sha or "").strip().lower()
             if exp_clean.startswith("sha256:"):
                 exp_clean = exp_clean[7:].strip()
-            if not re.fullmatch(r"[0-9a-f]{64}", exp_clean):
-                result["errors"].append(f"ARTIFACT_MANIFEST_INVALID_SHA256: {rel_p!r}")
-                return False
+            if not re.fullmatch(r"[0-9a-f]{64}", exp_clean) or exp_clean == "0" * 64:
+                return _fail_manifest(
+                    "ARTIFACT_MANIFEST_INVALID_SHA256",
+                    f"ARTIFACT_MANIFEST_INVALID_SHA256: {rel_p!r}",
+                    m_source,
+                )
+            # Walk segment-by-segment to reject intermediate symlinked parent directories inside std_root
+            cur = resolved_std
+            symlink_detected = False
+            for seg in segments:
+                cur = cur / seg
+                if not cur.exists() or cur.is_symlink():
+                    symlink_detected = True
+                    break
             target = resolved_std / rel_clean
-            if not target.exists() or not target.is_file() or target.is_symlink():
-                result["standards_source"] = m_source
-                result["standards_actual_commit"] = "UNVERIFIED"
-                result["standards_verification_status"] = "MISMATCH"
-                result["standards_verification_reason"] = "ARTIFACT_FILE_MISSING_OR_SYMLINK"
-                result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
-                result["drift_verification_status"] = "MISMATCH"
-                result["release_gate_satisfied"] = False
-                result["errors"].append(f"ARTIFACT_FILE_MISSING_OR_SYMLINK: {rel_clean}")
-                return True
+            if symlink_detected or not target.is_file():
+                return _fail_manifest(
+                    "ARTIFACT_FILE_MISSING_OR_SYMLINK",
+                    f"ARTIFACT_FILE_MISSING_OR_SYMLINK: {rel_clean}",
+                    m_source,
+                )
+            try:
+                resolved_target = target.resolve(strict=True)
+                if not resolved_target.is_relative_to(resolved_std):
+                    return _fail_manifest(
+                        "ARTIFACT_FILE_MISSING_OR_SYMLINK",
+                        f"ARTIFACT_PATH_ESCAPES_STANDARDS_ROOT: {rel_clean}",
+                        m_source,
+                    )
+            except OSError:
+                return _fail_manifest(
+                    "ARTIFACT_FILE_MISSING_OR_SYMLINK",
+                    f"ARTIFACT_FILE_MISSING_OR_SYMLINK: {rel_clean}",
+                    m_source,
+                )
             actual_sha = _sha256_file_readonly(target)
             if actual_sha != exp_clean:
-                result["standards_source"] = m_source
-                result["standards_actual_commit"] = "UNVERIFIED"
-                result["standards_verification_status"] = "MISMATCH"
-                result["standards_verification_reason"] = "ARTIFACT_DIGEST_MISMATCH"
-                result["worktree_relation"] = "DIVERGED_OR_MISMATCH"
-                result["drift_verification_status"] = "MISMATCH"
-                result["release_gate_satisfied"] = False
-                result["errors"].append(
-                    f"ARTIFACT_DIGEST_MISMATCH: '{rel_clean}' expected={exp_clean}, actual={actual_sha}"
+                return _fail_manifest(
+                    "ARTIFACT_DIGEST_MISMATCH",
+                    f"ARTIFACT_DIGEST_MISMATCH: '{rel_clean}' expected={exp_clean}, actual={actual_sha}",
+                    m_source,
                 )
-                return True
 
         result["standards_source"] = m_source
         result["standards_actual_commit"] = m_commit

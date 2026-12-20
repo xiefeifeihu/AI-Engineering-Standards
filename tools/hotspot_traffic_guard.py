@@ -34,7 +34,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
@@ -204,6 +204,8 @@ class TaskBudgetReservation:
     chunk_base_observed_total_bytes: Optional[int] = None
     last_stream_mode: str = ""
     touched_hotspot_since_last_checkpoint: bool = False
+    nic_attributed_ceiling_tx_bytes: int = 0
+    nic_attributed_ceiling_rx_bytes: int = 0
 
     @property
     def resolved_hotspot_reserved_bytes(self) -> int:
@@ -301,6 +303,8 @@ class TaskBudgetReservation:
             "chunk_base_observed_total_bytes": self.chunk_base_observed_total_bytes,
             "last_stream_mode": self.resolved_last_stream_mode,
             "touched_hotspot_since_last_checkpoint": self.touched_hotspot_since_last_checkpoint,
+            "nic_attributed_ceiling_tx_bytes": self.nic_attributed_ceiling_tx_bytes,
+            "nic_attributed_ceiling_rx_bytes": self.nic_attributed_ceiling_rx_bytes,
         }
 
 
@@ -414,7 +418,7 @@ def _classify_network_probe(
         return "METERED_HOTSPOT", "FAIL_CLOSED_MISSING_NETWORK_PROBE", False
 
     bssid_norm = (probe.bssid or "").strip().lower()
-    bssid_trusted = bool(bssid_norm and bssid_norm in trusted_bssids)
+    bssid_trusted = bool(not probe.is_wired_ethernet and bssid_norm and bssid_norm in trusted_bssids)
 
     cost_raw = "" if probe.os_cost_type is None else probe.os_cost_type.strip()
     cost_norm = cost_raw.lower()
@@ -453,10 +457,10 @@ def _classify_network_probe(
     # 2. Missing Risk Telemetry Fail-Closed Check (never upgrade unknown/incomplete telemetry to UNMETERED)
     if not probe.risk_telemetry_complete:
         return "METERED_HOTSPOT", "FAIL_CLOSED_INCOMPLETE_RISK_TELEMETRY", False
-    if probe.adapter_description is None:
+    if probe.adapter_description is None or not probe.adapter_description.strip():
+        if probe.adapter_description is not None and probe.is_wired_ethernet:
+            return "METERED_HOTSPOT", "FAIL_CLOSED_MISSING_RISK_TELEMETRY:wired_adapter_description", False
         return "METERED_HOTSPOT", "FAIL_CLOSED_MISSING_RISK_TELEMETRY:adapter_description", False
-    if probe.is_wired_ethernet and not probe.adapter_description.strip():
-        return "METERED_HOTSPOT", "FAIL_CLOSED_MISSING_RISK_TELEMETRY:wired_adapter_description", False
     if _parse_ip(probe.gateway_ip) is None:
         return "METERED_HOTSPOT", "FAIL_CLOSED_MISSING_RISK_TELEMETRY:gateway_ip", False
     if cost_norm != "unrestricted":
@@ -779,11 +783,23 @@ class HotspotBudgetTracker:
         obs_rx = 0
         for run_id, res in self.active_reservations.items():
             eff = override_res if (override_run_id == run_id and override_res is not None) else res
-            obs_tx += eff.current_nic_epoch_hotspot_consumed_tx_bytes
-            obs_rx += eff.current_nic_epoch_hotspot_consumed_rx_bytes
+            obs_tx += min(
+                eff.current_nic_epoch_hotspot_consumed_tx_bytes,
+                eff.nic_attributed_ceiling_tx_bytes,
+            )
+            obs_rx += min(
+                eff.current_nic_epoch_hotspot_consumed_rx_bytes,
+                eff.nic_attributed_ceiling_rx_bytes,
+            )
         if override_run_id is not None and override_run_id not in self.active_reservations and override_res is not None:
-            obs_tx += override_res.current_nic_epoch_hotspot_consumed_tx_bytes
-            obs_rx += override_res.current_nic_epoch_hotspot_consumed_rx_bytes
+            obs_tx += min(
+                override_res.current_nic_epoch_hotspot_consumed_tx_bytes,
+                override_res.nic_attributed_ceiling_tx_bytes,
+            )
+            obs_rx += min(
+                override_res.current_nic_epoch_hotspot_consumed_rx_bytes,
+                override_res.nic_attributed_ceiling_rx_bytes,
+            )
         return (
             min(self.inflight_nic_attributed_tx_bytes, obs_tx),
             min(self.inflight_nic_attributed_rx_bytes, obs_rx),
@@ -826,6 +842,8 @@ class HotspotBudgetTracker:
                     chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
                     last_stream_mode=res.resolved_last_stream_mode,
                     touched_hotspot_since_last_checkpoint=res.touched_hotspot_since_last_checkpoint,
+                    nic_attributed_ceiling_tx_bytes=0,
+                    nic_attributed_ceiling_rx_bytes=0,
                 )
             self.active_reservations = updated
 
@@ -864,8 +882,9 @@ class HotspotBudgetTracker:
             active_epoch_rx = sum(
                 r.current_nic_epoch_hotspot_consumed_rx_bytes for r in self.active_reservations.values()
             )
-            unpolled_day1_tx = max(0, active_epoch_tx - self.inflight_nic_attributed_tx_bytes)
-            unpolled_day1_rx = max(0, active_epoch_rx - self.inflight_nic_attributed_rx_bytes)
+            ov_day1_tx, ov_day1_rx = self._compute_nic_overlap_locked()
+            unpolled_day1_tx = max(0, active_epoch_tx - ov_day1_tx)
+            unpolled_day1_rx = max(0, active_epoch_rx - ov_day1_rx)
             if self.last_nic_counter_tx is not None and not self.nic_rebaseline_required_on_hotspot:
                 self.pending_settled_nic_credit_tx_bytes += unpolled_day1_tx
                 self.pending_settled_nic_credit_rx_bytes += unpolled_day1_rx
@@ -902,6 +921,8 @@ class HotspotBudgetTracker:
                         chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
                         last_stream_mode=res.resolved_last_stream_mode,
                         touched_hotspot_since_last_checkpoint=res.touched_hotspot_since_last_checkpoint,
+                        nic_attributed_ceiling_tx_bytes=0,
+                        nic_attributed_ceiling_rx_bytes=0,
                     )
                 self.active_reservations = rolled
             self.state_revision += 1
@@ -942,6 +963,8 @@ class HotspotBudgetTracker:
                     chunk_base_observed_total_bytes=res.chunk_base_observed_total_bytes,
                     last_stream_mode=res.resolved_last_stream_mode,
                     touched_hotspot_since_last_checkpoint=True,
+                    nic_attributed_ceiling_tx_bytes=res.nic_attributed_ceiling_tx_bytes,
+                    nic_attributed_ceiling_rx_bytes=res.nic_attributed_ceiling_rx_bytes,
                 )
             self.active_reservations = updated
             self.state_revision += 1
@@ -1099,6 +1122,15 @@ class HotspotBudgetTracker:
                         if self.active_reservations:
                             self.inflight_nic_attributed_tx_bytes += net_tx
                             self.inflight_nic_attributed_rx_bytes += net_rx
+                            if net_tx > 0 or net_rx > 0:
+                                self.active_reservations = {
+                                    k: replace(
+                                        r,
+                                        nic_attributed_ceiling_tx_bytes=r.nic_attributed_ceiling_tx_bytes + net_tx,
+                                        nic_attributed_ceiling_rx_bytes=r.nic_attributed_ceiling_rx_bytes + net_rx,
+                                    )
+                                    for k, r in self.active_reservations.items()
+                                }
                 else:
                     self.nic_rebaseline_required_on_hotspot = True
                     self._reanchor_active_nic_epoch_locked()
@@ -1208,6 +1240,8 @@ class HotspotBudgetTracker:
                 chunk_base_observed_total_bytes=None,
                 last_stream_mode=decision.network_cost_mode,
                 touched_hotspot_since_last_checkpoint=(decision.network_cost_mode == "METERED_HOTSPOT"),
+                nic_attributed_ceiling_tx_bytes=0,
+                nic_attributed_ceiling_rx_bytes=0,
             )
             self.state_revision += 1
 
@@ -1349,6 +1383,14 @@ class HotspotBudgetTracker:
                 else (res.chunk_base_observed_total_bytes if keep_existing_chunk else None)
             )
 
+            clamped_ceil_tx = min(
+                res.nic_attributed_ceiling_tx_bytes,
+                max(0, new_h_tx - res.nic_epoch_base_hotspot_tx_bytes),
+            )
+            clamped_ceil_rx = min(
+                res.nic_attributed_ceiling_rx_bytes,
+                max(0, new_h_rx - res.nic_epoch_base_hotspot_rx_bytes),
+            )
             observed_res = TaskBudgetReservation(
                 task_run_id=res.task_run_id,
                 reserved_bytes=res.reserved_bytes,
@@ -1368,6 +1410,8 @@ class HotspotBudgetTracker:
                 chunk_base_observed_total_bytes=None,
                 last_stream_mode=mode,
                 touched_hotspot_since_last_checkpoint=(mode == "METERED_HOTSPOT"),
+                nic_attributed_ceiling_tx_bytes=clamped_ceil_tx,
+                nic_attributed_ceiling_rx_bytes=clamped_ceil_rx,
             )
 
             ov_tx, ov_rx = self._compute_nic_overlap_locked(run_id, observed_res)
@@ -1416,8 +1460,18 @@ class HotspotBudgetTracker:
                         chunk_base_observed_total_bytes=None,
                         last_stream_mode=mode,
                         touched_hotspot_since_last_checkpoint=True,
+                        nic_attributed_ceiling_tx_bytes=observed_res.nic_attributed_ceiling_tx_bytes,
+                        nic_attributed_ceiling_rx_bytes=observed_res.nic_attributed_ceiling_rx_bytes,
                     )
                     self.active_reservations[run_id] = paused_res
+                    self.inflight_nic_attributed_tx_bytes = min(
+                        self.inflight_nic_attributed_tx_bytes,
+                        sum(r.nic_attributed_ceiling_tx_bytes for r in self.active_reservations.values()),
+                    )
+                    self.inflight_nic_attributed_rx_bytes = min(
+                        self.inflight_nic_attributed_rx_bytes,
+                        sum(r.nic_attributed_ceiling_rx_bytes for r in self.active_reservations.values()),
+                    )
                     self.state_revision += 1
                     dec = self._evaluate_current_state_locked(probe)
                     if reject_reason_kind == "MIDSTREAM_CAP_PAUSE":
@@ -1479,8 +1533,18 @@ class HotspotBudgetTracker:
                     chunk_base_observed_total_bytes=candidate_chunk_base,
                     last_stream_mode=mode,
                     touched_hotspot_since_last_checkpoint=True,
+                    nic_attributed_ceiling_tx_bytes=observed_res.nic_attributed_ceiling_tx_bytes,
+                    nic_attributed_ceiling_rx_bytes=observed_res.nic_attributed_ceiling_rx_bytes,
                 )
                 self.active_reservations[run_id] = approved_res
+                self.inflight_nic_attributed_tx_bytes = min(
+                    self.inflight_nic_attributed_tx_bytes,
+                    sum(r.nic_attributed_ceiling_tx_bytes for r in self.active_reservations.values()),
+                )
+                self.inflight_nic_attributed_rx_bytes = min(
+                    self.inflight_nic_attributed_rx_bytes,
+                    sum(r.nic_attributed_ceiling_rx_bytes for r in self.active_reservations.values()),
+                )
                 self.state_revision += 1
                 post_dec = self._evaluate_current_state_locked(probe)
                 return MidstreamRecheckDecision(
@@ -1494,6 +1558,14 @@ class HotspotBudgetTracker:
 
             # UNMETERED stream checkpoint
             self.active_reservations[run_id] = observed_res
+            self.inflight_nic_attributed_tx_bytes = min(
+                self.inflight_nic_attributed_tx_bytes,
+                sum(r.nic_attributed_ceiling_tx_bytes for r in self.active_reservations.values()),
+            )
+            self.inflight_nic_attributed_rx_bytes = min(
+                self.inflight_nic_attributed_rx_bytes,
+                sum(r.nic_attributed_ceiling_rx_bytes for r in self.active_reservations.values()),
+            )
             self.state_revision += 1
             post_dec = self._evaluate_current_state_locked(probe)
             return MidstreamRecheckDecision(
@@ -1560,19 +1632,19 @@ class HotspotBudgetTracker:
             nic_active = self.last_nic_counter_tx is not None and not self.nic_rebaseline_required_on_hotspot
             if nic_active:
                 other_obs_tx = sum(
-                    r.current_nic_epoch_hotspot_consumed_tx_bytes
+                    min(r.current_nic_epoch_hotspot_consumed_tx_bytes, r.nic_attributed_ceiling_tx_bytes)
                     for k, r in self.active_reservations.items()
                     if k != run_id
                 )
                 other_obs_rx = sum(
-                    r.current_nic_epoch_hotspot_consumed_rx_bytes
+                    min(r.current_nic_epoch_hotspot_consumed_rx_bytes, r.nic_attributed_ceiling_rx_bytes)
                     for k, r in self.active_reservations.items()
                     if k != run_id
                 )
                 avail_nic_tx = max(0, self.inflight_nic_attributed_tx_bytes - other_obs_tx)
                 avail_nic_rx = max(0, self.inflight_nic_attributed_rx_bytes - other_obs_rx)
-                nic_absorbed_tx = min(day_h_tx, epoch_h_tx, avail_nic_tx)
-                nic_absorbed_rx = min(day_h_rx, epoch_h_rx, avail_nic_rx)
+                nic_absorbed_tx = min(day_h_tx, epoch_h_tx, res.nic_attributed_ceiling_tx_bytes, avail_nic_tx)
+                nic_absorbed_rx = min(day_h_rx, epoch_h_rx, res.nic_attributed_ceiling_rx_bytes, avail_nic_rx)
                 self.inflight_nic_attributed_tx_bytes -= nic_absorbed_tx
                 self.inflight_nic_attributed_rx_bytes -= nic_absorbed_rx
                 unpolled_tx = max(0, min(day_h_tx, epoch_h_tx) - nic_absorbed_tx)
@@ -1584,9 +1656,10 @@ class HotspotBudgetTracker:
                 nic_absorbed_rx = 0
 
             del self.active_reservations[run_id]
-            if not self.active_reservations:
-                self.inflight_nic_attributed_tx_bytes = 0
-                self.inflight_nic_attributed_rx_bytes = 0
+            max_rem_tx = sum(r.nic_attributed_ceiling_tx_bytes for r in self.active_reservations.values())
+            max_rem_rx = sum(r.nic_attributed_ceiling_rx_bytes for r in self.active_reservations.values())
+            self.inflight_nic_attributed_tx_bytes = min(self.inflight_nic_attributed_tx_bytes, max_rem_tx)
+            self.inflight_nic_attributed_rx_bytes = min(self.inflight_nic_attributed_rx_bytes, max_rem_rx)
 
             self.used_tx_bytes += day_h_tx - nic_absorbed_tx
             self.used_rx_bytes += day_h_rx - nic_absorbed_rx
@@ -1795,6 +1868,14 @@ class HotspotBudgetTracker:
                 ok_chk, v_chk, _ = _validate_non_negative_int(
                     item.get("hotspot_in_flight_chunk_bytes", 0), "hotspot_in_flight_chunk_bytes"
                 )
+                default_ceil_tx = max(0, v_htx - v_ntx) if (ok_htx and ok_ntx) else 0
+                default_ceil_rx = max(0, v_hrx - v_nrx) if (ok_hrx and ok_nrx) else 0
+                ok_ctx, v_ctx, _ = _validate_non_negative_int(
+                    item.get("nic_attributed_ceiling_tx_bytes", default_ceil_tx), "nic_attributed_ceiling_tx_bytes"
+                )
+                ok_crx, v_crx, _ = _validate_non_negative_int(
+                    item.get("nic_attributed_ceiling_rx_bytes", default_ceil_rx), "nic_attributed_ceiling_rx_bytes"
+                )
                 raw_cbase = item.get("chunk_base_observed_total_bytes")
                 if raw_cbase is None:
                     v_cbase: Optional[int] = None
@@ -1817,6 +1898,8 @@ class HotspotBudgetTracker:
                     and ok_ntx
                     and ok_nrx
                     and ok_chk
+                    and ok_ctx
+                    and ok_crx
                     and ok_cbase
                 ):
                     return _locked_corrupt_tracker("INVALID_RESERVATION_BYTES")
@@ -1846,6 +1929,8 @@ class HotspotBudgetTracker:
                     touched_hotspot_since_last_checkpoint=bool(
                         item.get("touched_hotspot_since_last_checkpoint", claim_mode == "METERED_HOTSPOT")
                     ),
+                    nic_attributed_ceiling_tx_bytes=v_ctx,
+                    nic_attributed_ceiling_rx_bytes=v_crx,
                 )
 
             mode = body.get("last_network_cost_mode")
@@ -2044,6 +2129,9 @@ def evaluate_encrypted_backup_321_contract(
         if c["physical_medium_id"] in primary_physical_media:
             violations.append(f"OFFSITE_COPY_SHARES_PRIMARY_PHYSICAL_MEDIUM:{c['copy_id']}:{c['physical_medium_id']}")
             continue
+        if primary_sites and not c["site_id"]:
+            violations.append(f"OFFSITE_COPY_MISSING_SITE_ID:{c['copy_id']}")
+            continue
         if c["site_id"] and c["site_id"] in primary_sites:
             violations.append(f"OFFSITE_COPY_SHARES_PRIMARY_SITE:{c['copy_id']}:{c['site_id']}")
             continue
@@ -2167,7 +2255,9 @@ def evaluate_encrypted_backup_321_contract(
         if restore_status == "PASS":
             violations.append("FAKE_RESTORE_PASS_WITHOUT_ISOLATED_DRILL")
 
-    if claimed_overall_ready is True and (gen_status != "PASS" or restore_status != "PASS" or not drill_verified):
+    if claimed_overall_ready is not None and not isinstance(claimed_overall_ready, bool):
+        violations.append("INVALID_OVERALL_BACKUP_RESTORE_READY_TYPE")
+    elif claimed_overall_ready is True and (gen_status != "PASS" or restore_status != "PASS" or not drill_verified):
         violations.append("BACKUP_GENERATION_CONFLATED_WITH_RESTORE_PASS")
 
     # 11: Hotspot traffic guard obeyed & no vendor free-tier hardcoded
@@ -2175,15 +2265,22 @@ def evaluate_encrypted_backup_321_contract(
         violations.append("HARDCODED_VENDOR_FREE_TIER_ASSUMPTION_FORBIDDEN")
 
     cold_pull = record.get("pc_cold_mirror_pull")
-    if isinstance(cold_pull, Mapping):
-        effective_mode = str(cold_pull.get("network_cost_mode") or "")
-        if current_hotspot_decision is not None:
-            effective_mode = current_hotspot_decision.network_cost_mode
+    if cold_pull is not None and not isinstance(cold_pull, Mapping):
+        violations.append("INVALID_PC_COLD_MIRROR_PULL_DECLARATION")
+    elif isinstance(cold_pull, Mapping):
+        raw_mode = str(cold_pull.get("network_cost_mode") or "").strip()
+        effective_mode = (
+            current_hotspot_decision.network_cost_mode
+            if current_hotspot_decision is not None
+            else raw_mode
+        )
         pull_attempted = cold_pull.get("attempted") is True
         pull_bytes = cold_pull.get("transferred_bytes", 0)
         ok_pb, v_pb, _ = _validate_non_negative_int(pull_bytes, "transferred_bytes")
         if not ok_pb:
             violations.append("INVALID_COLD_PULL_BYTES")
+        elif effective_mode not in ("UNMETERED", "METERED_HOTSPOT"):
+            violations.append(f"INVALID_OR_MISSING_COLD_PULL_NETWORK_MODE:{effective_mode or 'EMPTY'}")
         elif effective_mode == "METERED_HOTSPOT" and (pull_attempted or v_pb > 0):
             violations.append("COLD_BACKUP_PULL_FORBIDDEN_ON_METERED_HOTSPOT")
 

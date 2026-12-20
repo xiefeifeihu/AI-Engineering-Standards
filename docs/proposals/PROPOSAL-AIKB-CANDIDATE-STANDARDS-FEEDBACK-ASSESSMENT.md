@@ -62,7 +62,7 @@ content_sha256: null
   - 反例 1：`UPSTREAM_BILLABLE` 调用超时且上游账单未回传 -> 必须保持原有项目级 `COST_UNKNOWN` 冻结/阻断。
   - 反例 2：`LIMITED_FREE_TIER` / `TRIAL_CREDIT`（免费额度可转收费）与 `UNKNOWN` 计费分类超时 -> 严禁豁免，必须按可计费风险阻断。
   - 反例 3：外部域名伪造声明 `billing_class=LOCAL_ZERO_COST` -> 校验与路由层直接阻断。
-- **RECOMMENDED_VERSION_LEVEL**: `MINOR`（建议纳入后续独立小版本规划，如未来 `v3.3.0` 候选范围，独立于 `Std-030`）。
+- **RECOMMENDED_VERSION_LEVEL**: `MINOR`（建议纳入后续独立小版本候选范围，如 `v3.4.0+`，独立于 `Std-030` 与当前基线）。
 
 ---
 

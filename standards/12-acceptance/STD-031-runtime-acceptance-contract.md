@@ -2,7 +2,7 @@
 
 ```text
 STANDARD_ID=STD-031
-VERSION=2.12.0
+VERSION=3.3.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级运行时验收契约 (AI-Hub, AI-KB, Sidecar, VTIP)、统一生命周期阶段 (SOURCE, BUILD, PACKAGE, DEPLOY, RUNTIME_VERIFY, SMOKE_TEST, PRODUCTION_READY)、技术中立性探针 (严禁绑定Docker)、统一验收报文与组件故障隔离
 OWNER=AI Platform Governance Committee

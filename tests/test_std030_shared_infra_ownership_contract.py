@@ -770,7 +770,9 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
         self.assertIn("docker-inference-gateway.py", std002_text)
         self.assertIn("RELEASE_STATUS=RELEASED", std002_text)
         lock = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
-        self.assertIn(lock["version"], ("3.2.0", "3.2.1", "3.2.2"))
+        from tools.standards_sync.core import parse_semver
+
+        self.assertGreaterEqual(parse_semver(lock["version"]), (3, 2, 0))
         self.assertEqual(lock["tag"], f"v{lock['version']}")
         # Preserve exact immutable v3.2.0 quad either as current lock or in previous_locks
         all_locks = [lock] + list(lock.get("previous_locks") or [])
@@ -3369,26 +3371,24 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 "previous_locks": [],
             }
             (proj / "standards.lock.json").write_text(json.dumps(lock_obj, indent=2), encoding="utf-8")
-            manifest_tpl = (
-                (ROOT / "engineering-manifest.yaml")
-                .read_text(encoding="utf-8")
-                .replace("3.2.2", "3.2.0")
-                .replace("2586c2f2a7eced61d52f03f5084c8a616b5da5ee", "dc4d2e088a539a057113d6f11de50cbb867c265c")
-                .replace("badff33154eab0c3ad32f6fe5f83aff3c3c79624", locked_commit)
-                .replace('id: "ai-engineering-standards"', 'id: "synthetic-hub"')
-                .replace('name: "AI Engineering Standards"', 'name: "Synthetic Hub"')
-                .replace('repository: "xiefeifeihu/AI-Engineering-Standards"', 'repository: "xiefeifeihu/AI-Engineering-Hub"', 1)
+            import yaml
+
+            manifest_doc = yaml.safe_load((ROOT / "engineering-manifest.yaml").read_text(encoding="utf-8"))
+            manifest_doc["project"]["id"] = "synthetic-hub"
+            manifest_doc["project"]["name"] = "Synthetic Hub"
+            manifest_doc["project"]["repository"] = "xiefeifeihu/AI-Engineering-Hub"
+            manifest_doc["standards"] = {
+                "repository": "xiefeifeihu/AI-Engineering-Standards",
+                "version": "3.2.0",
+                "tag": "v3.2.0",
+                "tag_object_sha": "dc4d2e088a539a057113d6f11de50cbb867c265c",
+                "peeled_commit": locked_commit,
+                "lock_file": "standards.lock.json",
+            }
+            (proj / "engineering-manifest.yaml").write_text(
+                yaml.safe_dump(manifest_doc, sort_keys=False, allow_unicode=True),
+                encoding="utf-8",
             )
-            # Keep standards.repository pointing to official Standards repo, only project.repository is consumer
-            manifest_tpl = manifest_tpl.replace(
-                '  repository: "xiefeifeihu/AI-Engineering-Hub"',
-                '  repository: "xiefeifeihu/AI-Engineering-Standards"',
-                1,
-            ).replace(
-                '  repository: "xiefeifeihu/AI-Engineering-Standards"\n  deployment_kind:',
-                '  repository: "xiefeifeihu/AI-Engineering-Hub"\n  deployment_kind:',
-            )
-            (proj / "engineering-manifest.yaml").write_text(manifest_tpl, encoding="utf-8")
 
             # 2. Simulate missing git CLI (`FileNotFoundError`) -> UNVERIFIABLE_NO_GIT / CONTAINER_GIT_UNAVAILABLE (NO false MATCH or MISMATCH!)
             with mock.patch("tools.standards_sync.core.subprocess.run", side_effect=FileNotFoundError("git not found")):
@@ -3840,6 +3840,170 @@ class SharedInfraOwnershipContractTests(unittest.TestCase):
                 )
                 self.assertFalse(ok_dng)
                 self.assertIn("SYMLINK_FORBIDDEN", rsn_dng)
+
+    def test_d2_new_05_07_10_self_approver_cli_malformed_json_manifest_fail_closed_and_retired_cpa_local(self) -> None:
+        """D2-NEW-05, D2-NEW-07, D2-NEW-10 & transient GitHub API retry regression coverage."""
+        import socket
+        import subprocess
+        import sys
+        from unittest import mock
+        from tools.standards_sync.core import resolve_runtime_standards_identity
+        from tools import release_evidence as rel_ev
+        from tools.validate_shared_infra_cutover import validate_cutover_evidence
+
+        # 1. D2-NEW-05a: Self-approver / AI-reviewer tokens in owner-approvals.json MUST FAIL
+        with tempfile.TemporaryDirectory() as tmp:
+            ev_root = Path(tmp) / "ev"
+            ev_root.mkdir()
+            snapshot, digests, supplement, orig_m5 = self._write_synthetic_cutover_fixture(
+                ev_root, include_supplement=True
+            )
+            appr_file = ev_root / "evidence" / "std-030" / "m5" / "owner-approvals.json"
+            forged_doc = json.loads(appr_file.read_text(encoding="utf-8"))
+            forged_doc["approver"] = "CODING_AGENT"
+            forged_doc["approval_source"] = "ANTIGRAVITY_SELF"
+            appr_file.write_text(json.dumps(forged_doc, indent=2), encoding="utf-8")
+            new_sha = hashlib.sha256(appr_file.read_bytes()).hexdigest()
+            digests["evidence/std-030/m5/owner-approvals.json"] = new_sha
+            assert supplement is not None
+            supplement["owner_approval_traceability"]["original_approval_sha256"] = new_sha
+            supplement["evidence_sha256"]["evidence/std-030/m5/owner-approvals.json"] = new_sha
+
+            rep = validate_cutover_evidence(
+                snapshot=snapshot,
+                evidence_root=ev_root,
+                evidence_digests=digests,
+                supplement_record=supplement,
+                original_m5_path=orig_m5,
+            )
+            self.assertFalse(rep["overall_cutover_certified"])
+            self.assertIn("APPROVAL_EVIDENCE_FORGED_SELF_OR_AI_APPROVER", json.dumps(rep))
+
+            # 1b. D2-NEW-05b: CLI main() rejects non-dict JSON [] for --sha256-manifest / --case-ownership-manifest
+            snap_file = ev_root / "snap.json"
+            snap_file.write_text(json.dumps(snapshot, indent=2), encoding="utf-8")
+            bad_list_file = ev_root / "bad-list.json"
+            bad_list_file.write_text("[]", encoding="utf-8")
+            res_cli = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "validate_shared_infra_cutover.py"),
+                    str(snap_file),
+                    "--evidence-root",
+                    str(ev_root),
+                    "--sha256-manifest",
+                    str(bad_list_file),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertNotEqual(res_cli.returncode, 0)
+            cli_rep = json.loads(res_cli.stdout)
+            self.assertFalse(cli_rep["overall_cutover_certified"])
+            self.assertIn("sha256-manifest", json.dumps(cli_rep))
+
+            # 1c. D2-NEW-05c: CLI main() rejects .artifacts path on --case-ownership-manifest when --evidence-root is active
+            art_dir = ev_root / ".artifacts"
+            art_dir.mkdir()
+            art_cm = art_dir / "ownership.json"
+            art_cm.write_text("{}", encoding="utf-8")
+            res_art_cm = subprocess.run(
+                [
+                    sys.executable,
+                    str(ROOT / "tools" / "validate_shared_infra_cutover.py"),
+                    str(snap_file),
+                    "--evidence-root",
+                    str(ev_root),
+                    "--case-ownership-manifest",
+                    str(art_cm),
+                    "--json",
+                ],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+            )
+            self.assertNotEqual(res_art_cm.returncode, 0)
+
+        # 2. D2-NEW-07: Corrupt trusted_artifact_manifest MUST fail closed to MISMATCH (never fall through or degrade)
+        with tempfile.TemporaryDirectory() as tmp2:
+            troot = Path(tmp2)
+            proj = troot / "proj"
+            proj.mkdir()
+            lock_data = json.loads(LOCK_PATH.read_text(encoding="utf-8"))
+            (proj / "standards.lock.json").write_text(json.dumps(lock_data, indent=2), encoding="utf-8")
+            std_ro = troot / "std-ro"
+            std_ro.mkdir()
+            (std_ro / "VERSION").write_text(f"{lock_data['version']}\n", encoding="utf-8")
+
+            for bad_path in ("../escape.txt", "C:/Windows/win.ini", "/etc/passwd"):
+                corrupt_manifest = {
+                    "commit_sha": lock_data["peeled_commit"],
+                    "files_sha256": {bad_path: "a" * 64},
+                }
+                valid_build_id = {
+                    "standards_commit": lock_data["peeled_commit"],
+                    "integrity_verified": True,
+                }
+                with mock.patch("tools.standards_sync.core.subprocess.run", side_effect=FileNotFoundError("no git")):
+                    res_id = resolve_runtime_standards_identity(
+                        project_root=proj,
+                        standards_root=std_ro,
+                        trusted_artifact_manifest=corrupt_manifest,
+                        trusted_build_identity=valid_build_id,
+                    )
+                self.assertEqual(res_id["standards_verification_status"], "MISMATCH", bad_path)
+                self.assertFalse(res_id["release_gate_satisfied"], bad_path)
+
+        # 3. D2-NEW-10: check-shared-inference.py RETIRED cpa-local & custom private HTTPS Cloud CPA
+        csi = self._load_check_shared_inference()
+        ok_default_custom, _ = csi.validate_cloud_cpa_endpoint("https://cpa-alt.in.private/v1")
+        self.assertFalse(ok_default_custom)
+        ok_opt_custom, rsn_opt = csi.validate_cloud_cpa_endpoint(
+            "https://cpa-alt.in.private/v1", allow_custom_private_https=True
+        )
+        self.assertTrue(ok_opt_custom)
+        self.assertEqual(rsn_opt, "CUSTOM_PRIVATE_DIRECT_HTTPS")
+        for bad_custom in (
+            "http://cpa-alt.in.private/v1",
+            "https://127.0.0.1:8443/v1",
+            "https://cpa-alt.in.private:18317/v1",
+        ):
+            ok_bad, _ = csi.validate_cloud_cpa_endpoint(bad_custom, allow_custom_private_https=True)
+            self.assertFalse(ok_bad, bad_custom)
+
+        # Closed port with desired_state=RETIRED -> RETIRED_SKIPPED (not FAIL)
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s_ephem:
+            s_ephem.bind(("127.0.0.1", 0))
+            unused_port = s_ephem.getsockname()[1]
+        retired_res = csi.probe_endpoint(
+            "127.0.0.1",
+            {
+                "id": "cpa-local",
+                "port": unused_port,
+                "path": "/v1/models",
+                "ping_path": "/",
+                "auth_required": True,
+                "desired_state": "RETIRED",
+            },
+        )
+        self.assertEqual(retired_res["status"], "RETIRED_SKIPPED")
+
+        # 4. Transient GitHub API HTTP 503 retry in tools/release_evidence.py
+        calls = []
+
+        def _fake_gh_run(cmd, **kwargs):
+            calls.append(cmd)
+            if len(calls) == 1:
+                return subprocess.CompletedProcess(cmd, 1, "", "gh: HTTP 503 Service Unavailable")
+            return subprocess.CompletedProcess(cmd, 0, '{"number": 9, "state": "closed", "merged": true}', "")
+
+        with mock.patch("tools.release_evidence.subprocess.run", side_effect=_fake_gh_run), mock.patch("time.sleep"):
+            ok_pr, pr_payload, err_pr = rel_ev._query_pr_via_gh("xiefeifeihu/AI-Engineering-Standards", 9)
+        self.assertTrue(ok_pr, err_pr)
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(pr_payload["number"], 9)
 
 
 if __name__ == "__main__":

@@ -82,8 +82,29 @@ class TestStd033V330ConsolidatedCandidateContract(unittest.TestCase):
             unreleased_block = changelog.split("## [3.2.2]", 1)[0]
             self.assertIn("TARGET_CANDIDATE_VERSION=3.3.0", unreleased_block)
             self.assertIn("RELEASE_STATUS=CANDIDATE", unreleased_block)
-            self.assertIn("D2_STATUS=PENDING", unreleased_block)
-            self.assertIn("OWNER_APPROVAL=PENDING", unreleased_block)
+        elif version_text == "3.3.0":
+            self.assertIn("## [3.3.0]", changelog)
+            v330_ev_path = ROOT / "docs" / "release-evidence" / "v3.3.0.json"
+            if not v330_ev_path.exists():
+                # Pre-tag Release Commit 1: lock still points to immutable v3.2.2 until main CI mints v3.3.0 tag
+                self.assertEqual(lock_data["version"], "3.2.2")
+                self.assertEqual(lock_data["tag"], "v3.2.2")
+            else:
+                # Post-tag Reconciliation Commit 2: self-lock and official v3.3.0 annotated tag reconciled
+                ev_data = json.loads(v330_ev_path.read_text(encoding="utf-8"))
+                self.assertEqual(lock_data["version"], "3.3.0")
+                self.assertEqual(lock_data["tag"], "v3.3.0")
+                self.assertEqual(ev_data["release_tag"], "v3.3.0")
+                self.assertEqual(ev_data["tag_object_sha"], lock_data["tag_object_sha"])
+                self.assertEqual(ev_data["peeled_commit"], lock_data["peeled_commit"])
+                res_v330_tag = subprocess.run(
+                    ["git", "-C", str(ROOT), "rev-parse", "--verify", "refs/tags/v3.3.0"],
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                )
+                if res_v330_tag.returncode == 0:
+                    self.assertEqual(res_v330_tag.stdout.strip(), lock_data["tag_object_sha"])
 
     def test_03_source_commit_ancestry_and_zero_mib_hotspot_regression(self) -> None:
         from tools import hotspot_traffic_guard as htg
@@ -151,9 +172,10 @@ class TestStd033V330ConsolidatedCandidateContract(unittest.TestCase):
                 (ROOT / "standards.lock.json").read_text(encoding="utf-8"),
                 encoding="utf-8",
             )
+            lock_data = json.loads((ROOT / "standards.lock.json").read_text(encoding="utf-8"))
             std_mount = tmp_root / "readonly-standards"
             std_mount.mkdir()
-            (std_mount / "VERSION").write_text("3.2.2\n", encoding="utf-8")
+            (std_mount / "VERSION").write_text(f"{lock_data['version']}\n", encoding="utf-8")
 
             # Host with git installed but non-git directory -> NOT_VERIFIABLE; slim container without git CLI -> UNVERIFIABLE_NO_GIT
             ri_host_nongit = resolve_runtime_standards_identity(project_root=proj, standards_root=std_mount)

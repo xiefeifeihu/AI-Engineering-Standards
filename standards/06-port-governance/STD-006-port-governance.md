@@ -2,11 +2,11 @@
 
 ```text
 STANDARD_ID=STD-006
-VERSION=1.1.2
+VERSION=1.2.0
 STATUS=ACTIVE
 SCOPE=开发机 Windows 宿主、WSL2 与 Docker 容器向宿主映射的所有 TCP 端口
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-09-24
+LAST_UPDATED=2026-12-20
 ```
 
 ### 规范性关键词说明 (Normative Keywords)

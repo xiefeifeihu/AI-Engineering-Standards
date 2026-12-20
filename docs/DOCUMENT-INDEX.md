@@ -14,7 +14,7 @@ supersedes: null
 change_summary: "区分共享设施契约签发、文档审批与运行交接。"
 history_reference: "CHANGELOG.md"
 primary_entrypoint: true
-content_sha256: "sha256:1a8a1633afbaf5d7c1dd746c123fa10305dc4e6da18e162b80404d6e2523b226"
+content_sha256: "sha256:bf2fd58015d9b98a7ada47a12b18954ddb2c55601a0897bacc120348f26b3576"
 ---
 
 > **Std-030 发布后核对**　`v3.2.0` 已签发，主线[自锁](../standards.lock.json)记录 `DECISION-STD=APPROVED_CONDITIONAL`。D13 文档仍在审核，条件批准不能替代切换所需的 `OWNER_APPROVED`。基线与交接中的旧候选描述须待完整发布凭证补齐后重新生成。
@@ -74,7 +74,9 @@ content_sha256: "sha256:1a8a1633afbaf5d7c1dd746c123fa10305dc4e6da18e162b80404d6e
 ## 2. 补充规范、发布证据、接入协议与迁移资料（`primary_entrypoint: false`）
 
 - [v3.2.2 正式发布凭证](./release-evidence/v3.2.2.json) · 主线运行 `50064246139`，双平台各 406 项通过，附注标签 `v3.2.2`（`2586c2f2a7eced61d52f03f5084c8a616b5da5ee` -> `badff33154eab0c3ad32f6fe5f83aff3c3c79624`）。
-- [个人本机四步发布](../standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) · [智能体分流规则](../standards/00-governance/STD-034-coding-agent-execution-governance.md) · [本地记录校验](../tools/validate_personal_local.py)。适用版本 v3.1.0，状态 RELEASED。
+- [个人本机四步发布与云锚点远端发布](../standards/13-git-release/STD-032-release-engineering-contract.md#personal-local) · [智能体分流与多 AI 协作规则](../standards/00-governance/STD-034-coding-agent-execution-governance.md) · [探索式真实用户旅程验收](../standards/12-acceptance/STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) · [本地/云锚点记录校验](../tools/validate_personal_local.py)（精确生效版本以 [`VERSION`](../VERSION) 与 [`standards.lock.json`](../standards.lock.json) 为准，状态 `RELEASED`）。
+- [`docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md`](./proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md)：跨工程分布式云端控制锚点、无状态算力节点与十进制 `500 MB/天` 热点省流硬熔断演进提案（下游现网实施保持 `CANDIDATE`）。
+- [`docs/proposals/PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md`](./proposals/PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md)：AI-KB 后续候选规范反馈评估登记（保持 `CANDIDATE` / `PROPOSED`）。
 - [v3.1.0 正式发布凭证](./release-evidence/v3.1.0.json) · 主线运行 49231914822，双平台各 382 项通过。
 - [`docs/release-evidence/v3.0.2.json`](./release-evidence/v3.0.2.json)：Standards `v3.0.2` 正式发布凭证（PR #16 合并，HEAD `ba39c93b4818e54b95b27e2c6565e36b3d676f0e`，Merge Commit `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`，Main CI Run `45559795518` 双平台 359/359 全绿，Tag Publish Job `139026054533` PASS，Tag Object `56578f1b790ea4356cb671cdf1e3348cbd85f9ca` / Peeled `0c1b48a1a6ac2f205ca77b2c34665704f44044f6`；PR #15 已按 `CLOSED / SUPERSEDED / NOT_MERGED` 关闭）。
 - [`docs/release-evidence/v3.0.1.json`](./release-evidence/v3.0.1.json)：Standards `v3.0.1` 正式发布凭证（保留历史不可变，PR #13 候选来源 + PR #14 最终修复与合并来源，Main CI Run `45099701154` 全绿，Tag Object `a712e1689dbd62dc87ecb166e60cc17b6c7fa1c4` / Peeled `4facfdcd17a3003f04e7deaa3dbdcb320ff82afa`）。

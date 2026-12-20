@@ -128,10 +128,11 @@
 
 ## 5. 废弃资料归档（Deprecated）
 
-- [`Cloud CPA 隧道旧管理脚本废弃说明`](./deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)（替代脚本：`scripts/cpa/cloud-cpa-tunnel.cmd`）
+- [`Cloud CPA 隧道旧管理脚本废弃说明`](./deprecated/CLOUD-CPA-TUNNEL-DEPRECATED.md)（已永久废弃，统一切换至 Cloud CPA 私有直连 HTTPS）
 
 ---
 
-## 6. 待审跨工程架构演进提案（`PROPOSED` / `CANDIDATE`）
+## 6. 跨工程架构演进与候选提案（`PROPOSED` / `CANDIDATE`）
 
-- [`分布式云端控制锚点、多架构无状态算力节点与热点省流硬熔断契约提案 (Std-032)`](./docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md)：定义 `CLOUD_CONTROL_ANCHOR`（Owner `2026-12-20` 交接当前实例 `OCI-161`）24×7 轻量权威锚点、双 PC Local CPA 默认拓扑退役（切换 7×24 Cloud CPA 并保持四层历史兼容）、跨 `x86_64`/`aarch64` 无状态 PC Worker、手机热点十进制 `500 MB/天`（`500,000,000` 字节）四重硬熔断（含 SSID 白名单与热点网段一票否决）及 3-2-1 公钥加密备份恢复契约（`CANDIDATE`，待独立评审与 Owner 指令后正式签发）。
+- [`分布式云端控制锚点、多架构无状态算力节点与热点省流硬熔断契约提案 (Std-032)`](./docs/proposals/PROPOSAL-STD032-DISTRIBUTED-CLOUD-ANCHOR-AND-HOTSPOT-WORKER.md)：第一轨 Standards 规范契约与校验器生效版本以 [`VERSION`](./VERSION) 与 [`standards.lock.json`](./standards.lock.json) 为准；第二至五轨跨工程部署演进（`OCI-161` 24×7 轻量权威锚点、双 PC Local CPA 默认退役切换 7×24 Cloud CPA、无状态 PC Worker、十进制 `500 MB/天` 热点硬熔断与 `3-2-1` 公钥加密灾备现网切流）保持 `CANDIDATE`，待下游工程独立评审与 Owner 指令后实施。
+- [`AI-KB 候选规范反馈评估登记`](./docs/proposals/PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md)：后续候选评估议题登记（严格保持 `CANDIDATE` / `PROPOSED`）。

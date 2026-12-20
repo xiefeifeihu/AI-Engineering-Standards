@@ -2,7 +2,7 @@
 
 ```text
 STANDARD_ID=STD-032
-VERSION=2.12.0
+VERSION=3.3.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级 CI/CD 与发布工程契约、统一 ReleaseProfile 分级发布架构 (PERSONAL_LOCAL 含 TIER_1_APP_PATCH/TIER_2_INFRA_OR_COST 分级预授权发布, MAINTAINER_RELEASE, HIGH_ASSURANCE) (AI-Engineering-Hub, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)、12阶段标准发布流水线、审批交接契约、多部署模式适配、五态Commit一致性证明、强制自动化门禁、制品不可变性与技术中立回滚契约
 OWNER=AI Platform Governance Committee
