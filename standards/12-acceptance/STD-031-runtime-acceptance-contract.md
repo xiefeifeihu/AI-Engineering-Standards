@@ -6,11 +6,11 @@ VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级运行时验收契约 (AI-Hub, AI-KB, Sidecar, VTIP)、统一生命周期阶段 (SOURCE, BUILD, PACKAGE, DEPLOY, RUNTIME_VERIFY, SMOKE_TEST, PRODUCTION_READY)、技术中立性探针 (严禁绑定Docker)、统一验收报文与组件故障隔离
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-14
+LAST_UPDATED=2026-12-20
 RELATED_STANDARDS=STD-001, STD-005, STD-012, STD-014, STD-015, STD-017, STD-030, STD-032, STD-033, STD-034, STD-035
 ```
 
-> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)。运行态验收以真实生产只读冒烟为准，无需完整旅程或标签。不得据此宣称人工验收。 其他模式保持原要求。
+> **PERSONAL_LOCAL 日常发布优先适用** [STD-032 §1.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local)（云锚点远端发布同步适用 [§1.3.3](../13-git-release/STD-032-release-engineering-contract.md#personal-local-cloud-anchor-remote-release)）。本机日常运行态验收以真实生产只读冒烟为准；涉及云锚点切流或 Web 真实用户旅程验收时同步遵循 [STD-015 §6](STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 的安全生产验收与五态终态规则。不得据此宣称人工验收。 其他模式保持原要求。
 
 ### 规范性关键词说明 (Normative Keywords)
 本文档严格遵循 RFC 2119 规范性用词：
@@ -82,7 +82,7 @@ SOURCE ──► BUILD ──► PACKAGE ──► DEPLOY ──► RUNTIME_VERI
 - `SOURCE/BUILD/PACKAGE` 及部署前候选测试属于 `PRE_RELEASE_QUALIFICATION`，结论仅为允许部署，不等于生产就绪。
 - 运行态 `RUNTIME_VERIFY` 成功后必须执行 `POST_DEPLOY_REAL_ACCEPTANCE`。它使用当前真实生产入口运行非破坏性自动化用户旅程，包括必要的浏览器交互、模型推理、真实业务输出断言以及关键依赖与异常路径核验；真实成本、授权和副作用必须受控。
 - **P0 关键用例与覆盖契约对齐**：`PRODUCTION_READY` 终态要求所有在 `docs/TEST-ACCEPTANCE.md` 中标记为必测的 P0 Case ID，必须具备与当前 `LIVE_COMMIT` 绑定的真实执行记录与原始证据（`schemas/test-coverage-verification.schema.json`）。
-- **严禁 Mock 与候选端口冒充**：严禁使用 Mock 数据或候选开发端口（如 8000、8080、3000）的执行记录冒充生产运行时验收。若存在正向业务返回 BLOCK/CONFIGURED 或关键 P0 缺失，`runtime_acceptance` 必须判定为 `false`，禁止发布。
+- **严禁 Mock 与候选端口冒充**：严禁使用 Mock 数据、模拟测试夹具（`SIMULATED_FIXTURE`）或候选开发/预检端口（如 8000、8080、3000 或未切流的私有预检入口）的执行记录冒充生产运行时验收。涉及 Web UI、跨机私网访问或额度账本时，部署后真实验收须同步满足 [`STD-015 §6`](STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 的真实用户入口导航、零假离线状态卡、零跨机回环死链与零悬空额度闭环要求；涉及云锚点远端发布时须与 [`STD-032 §1.3.3`](../13-git-release/STD-032-release-engineering-contract.md#personal-local-cloud-anchor-remote-release) 的五类发布终态严格对齐（回滚成功 `RELEASE_FAILED_ROLLED_BACK` 严禁将新版本 `runtime_acceptance` 置为 `true`）。若存在正向业务返回 BLOCK/CONFIGURED 或关键 P0 缺失，`runtime_acceptance` 必须判定为 `false`，禁止发布。
 - `PRODUCTION_READY` 必须同时满足发布前全部硬门禁 PASS、部署后真实功能验收 PASS、Live 身份一致。HTTP 200/健康检查/存在截图均不充分。若 POST_DEPLOY FAIL 或关键路径 NOT_VERIFIABLE，不得将 `runtime_acceptance=true` 用于生产交付裁决。
 - 自动化能替代已覆盖操作的重复人工验证，但未覆盖、主观业务质量、人工采纳与高风险写入必须记录 `DEFERRED`，不能虚构 PASS。无服务的规范库等允许显式 `NON_RUNTIME_ARTIFACT` 路径。
 
@@ -164,3 +164,11 @@ SOURCE ──► BUILD ──► PACKAGE ──► DEPLOY ──► RUNTIME_VERI
 当服务运行于未安装 `git` CLI 的精简生产容器（如 `python:3.12-slim-bookworm`）且只读挂载 Standards 目录时，`runtime_identity` **MAY** 以向后兼容方式上报以下受控字段（定义见 `schemas/runtime-acceptance.schema.json` 与 `STD-012` §3）：
 - `locked_standards_commit`（来自消费仓 `standards.lock.json`）、`standards_source`、`standards_actual_commit`、`standards_verification_status`、`standards_verification_reason`、`worktree_relation`、`drift_verification_status`（`MATCH` / `MISMATCH` / `UNKNOWN`）。
 - 缺少 `git` 且无正式只读制品摘要、可信构建身份或宿主机核验记录时，**MUST** 诚实输出 `standards_actual_commit=UNVERIFIED`、`standards_verification_status=UNVERIFIABLE_NO_GIT`、`standards_verification_reason=CONTAINER_GIT_UNAVAILABLE` 与 `drift_verification_status=UNKNOWN`；严禁虚构 `MATCH`，亦严禁将 `FileNotFoundError` 误判为 `DIRTY` / `MISMATCH`。正式发布与执行门禁依赖真实制品身份时，不得因 `UNVERIFIABLE_NO_GIT` 放宽或视为通过。
+
+<a id="cloud-anchor-and-user-journey-runtime-alignment"></a>
+### 5.3 云锚点发布终态、真实用户旅程与悬空额度运行验收扩展字段（向后兼容，`STD-015 §6` / `STD-032 §1.3.3`）
+
+在保持 `v3.2.x` 既有必填根字段 100% 向后兼容的前提下（既有本机记录无需补填无关云端、Playwright 或额度字段），`schemas/runtime-acceptance.schema.json` 支持以下可选扩展字段用于云锚点远端发布与探索式真实用户旅程证据汇聚：
+- `deployment_target`（如 `LOCAL_WSL`、`CLOUD_CONTROL_ANCHOR`）、`entry_kind`（显式区分 `LIVE_PRODUCTION_ENTRY`、`CANDIDATE_PRECHECK_ENTRY`、`ISOLATED_TEST_ENTRY`、`NON_RUNTIME_ARTIFACT`）与 `terminal_release_state`（精确对齐 [`STD-032 §1.3.3`](../13-git-release/STD-032-release-engineering-contract.md#personal-local-cloud-anchor-remote-release) 五类终态：`RELEASE_SUCCEEDED`、`RELEASE_FAILED_ROLLED_BACK`、`RELEASE_FAILED_ROLLBACK_FAILED`、`RUNTIME_IDENTITY_UNVERIFIABLE`、`ACCEPTANCE_INCOMPLETE`）。
+- `playwright_user_journey_acceptance`：按 [`STD-015 §6`](STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 记录适用性判定（`APPLICABLE` / `NOT_APPLICABLE` 附理由）、状态卡三要素与防假离线校验（`status_cards`）、跨机回环死链扫描与合法本地语义豁免（`loopback_link_audit`）、额度预占与租约回收六项账本闭环（`quota_lifecycle_audit`）、12 类风险探索反例矩阵（`discovery_counterexamples`）、安全生产验收边界（`production_safety`）及 8 字段最小脱敏场景证据（`scenarios`）。
+- **门禁防降级红线**：当 `entry_kind` 为候选预检/隔离测试入口、`terminal_release_state != RELEASE_SUCCEEDED`、证据来源为模拟夹具（`SIMULATED_FIXTURE`），或运行身份处于不可证实态且缺失受信任不可变构建摘要替代证据时，严禁通过省略版本字段或降级旧版格式将正式线上发布裁决为 `runtime_acceptance = true`。

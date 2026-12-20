@@ -116,6 +116,11 @@
           "type": "string",
           "enum": ["MATCH", "MISMATCH", "UNKNOWN"],
           "description": "Explicit 3-way drift verification status distinguishing verified match, verified mismatch, and unverified unknown"
+        },
+        "trusted_artifact_digest": {
+          "type": "string",
+          "pattern": "^(sha256:[0-9a-f]{64}|[A-Za-z0-9._/-]+@sha256:[0-9a-f]{64})$",
+          "description": "Optional immutable artifact digest proving build identity in no-Git slim containers"
         }
       }
     },
@@ -144,6 +149,489 @@
     "timestamp": {
       "type": "string",
       "description": "ISO 8601 UTC timestamp of acceptance evaluation"
+    },
+    "deployment_target": {
+      "type": "string",
+      "description": "v3.3.0 additive deployment target (STD-032 §1.3.3)",
+      "enum": [
+        "LOCAL_WSL",
+        "CLOUD_CONTROL_ANCHOR",
+        "LINUX_CONTAINER",
+        "CONTROLLED_REMOTE_DEPLOYMENT",
+        "BARE_METAL_PROCESS"
+      ]
+    },
+    "entry_kind": {
+      "type": "string",
+      "description": "v3.3.0 explicit distinction between live production entry and candidate/isolated entries",
+      "enum": [
+        "LIVE_PRODUCTION_ENTRY",
+        "CANDIDATE_PRECHECK_ENTRY",
+        "ISOLATED_TEST_ENTRY",
+        "NON_RUNTIME_ARTIFACT"
+      ]
+    },
+    "evidence_origin": {
+      "type": "string",
+      "description": "v3.3.0 explicit provenance separating live production evidence from simulated fixtures",
+      "enum": [
+        "LIVE_PRODUCTION",
+        "CANDIDATE_ISOLATED",
+        "SIMULATED_FIXTURE"
+      ]
+    },
+    "terminal_release_state": {
+      "type": "string",
+      "description": "v3.3.0 explicit 5-state release outcome aligned with STD-032 §1.3.3",
+      "enum": [
+        "RELEASE_SUCCEEDED",
+        "RELEASE_FAILED_ROLLED_BACK",
+        "RELEASE_FAILED_ROLLBACK_FAILED",
+        "RUNTIME_IDENTITY_UNVERIFIABLE",
+        "ACCEPTANCE_INCOMPLETE"
+      ]
+    },
+    "playwright_user_journey_acceptance": {
+      "type": "object",
+      "description": "STD-015 §6 discovery-driven real user journey Playwright acceptance contract (v3.3.0 additive)",
+      "additionalProperties": false,
+      "required": ["applicability"],
+      "properties": {
+        "applicability": {
+          "type": "string",
+          "enum": ["APPLICABLE", "NOT_APPLICABLE"]
+        },
+        "not_applicable_reason": {
+          "type": "string",
+          "minLength": 5
+        },
+        "access_topology": {
+          "type": "string",
+          "enum": ["LOCAL_LOOPBACK", "REMOTE_PRIVATE_OR_CLOUD"]
+        },
+        "execution_environment": {
+          "type": "string",
+          "enum": ["LIVE_PRODUCTION", "CANDIDATE_ISOLATED", "SIMULATED_FIXTURE"]
+        },
+        "ui_navigation_enforced": {
+          "type": "boolean"
+        },
+        "api_usage_boundary": {
+          "type": "string",
+          "enum": ["NONE", "SETUP_AND_INDEPENDENT_POST_VERIFY_ONLY", "CORE_JOURNEY_BYPASSED"]
+        },
+        "status_cards": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "card_id",
+              "rendered_state",
+              "observer",
+              "observed_at",
+              "source",
+              "underlying_condition",
+              "is_stale"
+            ],
+            "properties": {
+              "card_id": { "type": "string", "minLength": 1 },
+              "rendered_state": {
+                "type": "string",
+                "enum": ["ONLINE", "OFFLINE", "UNKNOWN", "STALE", "UNAUTHORIZED"]
+              },
+              "observer": { "type": "string", "minLength": 2 },
+              "observed_at": { "type": "string", "minLength": 10 },
+              "source": { "type": "string", "minLength": 2 },
+              "underlying_condition": {
+                "type": "string",
+                "enum": [
+                  "HEALTHY_FRESH",
+                  "CONFIRMED_DOWN",
+                  "AUTH_FAILURE",
+                  "CORS_BLOCKED",
+                  "STALE_DATA",
+                  "PROBE_ERROR",
+                  "BROWSER_UNREACHABLE"
+                ]
+              },
+              "is_stale": { "type": "boolean" }
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "underlying_condition": {
+                      "enum": [
+                        "AUTH_FAILURE",
+                        "CORS_BLOCKED",
+                        "STALE_DATA",
+                        "PROBE_ERROR",
+                        "BROWSER_UNREACHABLE"
+                      ]
+                    }
+                  },
+                  "required": ["underlying_condition"]
+                },
+                "then": {
+                  "properties": {
+                    "rendered_state": { "not": { "const": "OFFLINE" } }
+                  }
+                }
+              },
+              {
+                "if": {
+                  "anyOf": [
+                    { "properties": { "is_stale": { "const": true } }, "required": ["is_stale"] },
+                    { "properties": { "underlying_condition": { "const": "STALE_DATA" } }, "required": ["underlying_condition"] }
+                  ]
+                },
+                "then": {
+                  "properties": {
+                    "rendered_state": { "not": { "const": "ONLINE" } }
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "loopback_link_audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["applicability"],
+          "properties": {
+            "applicability": {
+              "type": "string",
+              "enum": ["APPLICABLE", "NOT_APPLICABLE"]
+            },
+            "not_applicable_reason": { "type": "string", "minLength": 5 },
+            "checked_surfaces": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "enum": ["nav", "links", "downloads", "assets", "apis", "websockets", "redirects"]
+              }
+            },
+            "inspected_urls": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["surface", "url", "deployment_semantics"],
+                "properties": {
+                  "surface": {
+                    "type": "string",
+                    "enum": ["nav", "links", "downloads", "assets", "apis", "websockets", "redirects"]
+                  },
+                  "url": { "type": "string", "minLength": 1 },
+                  "deployment_semantics": {
+                    "type": "string",
+                    "enum": [
+                      "REMOTE_SERVER_ENDPOINT",
+                      "LEGITIMATE_LOCAL_SERVICE",
+                      "LOOPBACK_MTLS",
+                      "BROWSER_LOCAL_AGENT",
+                      "CONTROLLED_LOCAL_INTEGRATION"
+                    ]
+                  }
+                },
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": { "deployment_semantics": { "const": "REMOTE_SERVER_ENDPOINT" } },
+                      "required": ["deployment_semantics"]
+                    },
+                    "then": {
+                      "properties": {
+                        "url": {
+                          "not": {
+                            "pattern": "(^|//)(127\\.0\\.0\\.1|[Ll][Oo][Cc][Aa][Ll][Hh][Oo][Ss][Tt]|\\[::1\\]|::1)(:|/|$)"
+                          }
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            },
+            "dead_loopback_links": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "applicability": { "const": "NOT_APPLICABLE" } },
+                "required": ["applicability"]
+              },
+              "then": {
+                "required": ["not_applicable_reason"]
+              }
+            },
+            {
+              "if": {
+                "properties": { "applicability": { "const": "APPLICABLE" } },
+                "required": ["applicability"]
+              },
+              "then": {
+                "required": ["checked_surfaces", "inspected_urls", "dead_loopback_links"],
+                "properties": {
+                  "checked_surfaces": { "minItems": 7 },
+                  "dead_loopback_links": { "maxItems": 0 }
+                }
+              }
+            }
+          ]
+        },
+        "quota_lifecycle_audit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["applicability"],
+          "properties": {
+            "applicability": {
+              "type": "string",
+              "enum": ["APPLICABLE", "NOT_APPLICABLE"]
+            },
+            "not_applicable_reason": { "type": "string", "minLength": 5 },
+            "normal_settlement_verified": { "type": "boolean" },
+            "fail_or_cancel_release_verified": { "type": "boolean" },
+            "timeout_reclamation_verified": { "type": "boolean" },
+            "duplicate_callback_idempotent": { "type": "boolean" },
+            "worker_offline_lease_recovered": { "type": "boolean" },
+            "ui_matches_authoritative_ledger": { "type": "boolean" },
+            "orphaned_pending_reservations": { "type": "integer", "minimum": 0 },
+            "manual_ledger_wipe_or_db_edit_used": { "type": "boolean" }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": { "applicability": { "const": "NOT_APPLICABLE" } },
+                "required": ["applicability"]
+              },
+              "then": {
+                "required": ["not_applicable_reason"]
+              }
+            },
+            {
+              "if": {
+                "properties": { "applicability": { "const": "APPLICABLE" } },
+                "required": ["applicability"]
+              },
+              "then": {
+                "required": [
+                  "normal_settlement_verified",
+                  "fail_or_cancel_release_verified",
+                  "timeout_reclamation_verified",
+                  "duplicate_callback_idempotent",
+                  "worker_offline_lease_recovered",
+                  "ui_matches_authoritative_ledger",
+                  "orphaned_pending_reservations",
+                  "manual_ledger_wipe_or_db_edit_used"
+                ],
+                "properties": {
+                  "normal_settlement_verified": { "const": true },
+                  "fail_or_cancel_release_verified": { "const": true },
+                  "timeout_reclamation_verified": { "const": true },
+                  "duplicate_callback_idempotent": { "const": true },
+                  "worker_offline_lease_recovered": { "const": true },
+                  "ui_matches_authoritative_ledger": { "const": true },
+                  "orphaned_pending_reservations": { "const": 0 },
+                  "manual_ledger_wipe_or_db_edit_used": { "const": false }
+                }
+              }
+            }
+          ]
+        },
+        "discovery_counterexamples": {
+          "type": "array",
+          "minItems": 12,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "status", "justification_or_evidence"],
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "first_visit",
+                  "empty_state",
+                  "slow_response",
+                  "unauthorized",
+                  "refresh",
+                  "back",
+                  "duplicate_submit",
+                  "error_recovery",
+                  "cross_device_access",
+                  "worker_offline",
+                  "service_recovery",
+                  "network_change"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": ["PASS", "NOT_APPLICABLE"]
+              },
+              "justification_or_evidence": {
+                "type": "string",
+                "minLength": 5
+              }
+            }
+          }
+        },
+        "production_safety": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "isolated_recoverable_test_data",
+            "formal_knowledge_approved",
+            "real_user_records_mutated",
+            "unauthorized_paid_model_calls",
+            "inference_mode"
+          ],
+          "properties": {
+            "isolated_recoverable_test_data": { "type": "boolean", "const": true },
+            "formal_knowledge_approved": { "type": "boolean", "const": false },
+            "real_user_records_mutated": { "type": "boolean", "const": false },
+            "unauthorized_paid_model_calls": { "type": "integer", "const": 0 },
+            "inference_mode": {
+              "type": "string",
+              "enum": ["MOCK_DECLARED", "LIVE_AUTHORIZED", "READ_ONLY_NO_INFERENCE"]
+            }
+          }
+        },
+        "scenarios": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "scenario_id",
+              "user_goal",
+              "entry_and_runtime_identity",
+              "core_actions",
+              "assertions",
+              "actual_result",
+              "failure_or_trace_ref",
+              "cleanup_result"
+            ],
+            "properties": {
+              "scenario_id": { "type": "string", "minLength": 2 },
+              "user_goal": { "type": "string", "minLength": 5 },
+              "entry_and_runtime_identity": { "type": "string", "minLength": 5 },
+              "setup_actions": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 2 }
+              },
+              "core_actions": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 2 }
+              },
+              "independent_post_verifications": {
+                "type": "array",
+                "items": { "type": "string", "minLength": 2 }
+              },
+              "assertions": {
+                "type": "array",
+                "minItems": 1,
+                "items": { "type": "string", "minLength": 2 }
+              },
+              "actual_result": { "type": "string", "minLength": 2 },
+              "failure_or_trace_ref": { "type": "string", "minLength": 2 },
+              "cleanup_result": { "type": "string", "minLength": 2 }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "applicability": { "const": "NOT_APPLICABLE" } },
+            "required": ["applicability"]
+          },
+          "then": {
+            "required": ["not_applicable_reason"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "applicability": { "const": "APPLICABLE" } },
+            "required": ["applicability"]
+          },
+          "then": {
+            "required": [
+              "access_topology",
+              "execution_environment",
+              "ui_navigation_enforced",
+              "api_usage_boundary",
+              "status_cards",
+              "loopback_link_audit",
+              "quota_lifecycle_audit",
+              "discovery_counterexamples",
+              "production_safety",
+              "scenarios"
+            ],
+            "properties": {
+              "ui_navigation_enforced": { "const": true },
+              "api_usage_boundary": {
+                "enum": ["NONE", "SETUP_AND_INDEPENDENT_POST_VERIFY_ONLY"]
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "v330_runtime_acceptance_gate": {
+      "description": "Strict v3.3.0 live production runtime acceptance gate preventing candidate ports, rollback, UNVERIFIABLE_NO_GIT without trusted identity, or simulated fixtures from claiming live production PASS",
+      "allOf": [
+        { "$ref": "#" },
+        {
+          "if": {
+            "properties": { "runtime_acceptance": { "const": true } },
+            "required": ["runtime_acceptance"]
+          },
+          "then": {
+            "properties": {
+              "entry_kind": {
+                "enum": ["LIVE_PRODUCTION_ENTRY", "NON_RUNTIME_ARTIFACT"]
+              },
+              "evidence_origin": {
+                "const": "LIVE_PRODUCTION"
+              },
+              "terminal_release_state": {
+                "const": "RELEASE_SUCCEEDED"
+              },
+              "runtime_identity": {
+                "if": {
+                  "properties": {
+                    "standards_verification_status": { "const": "UNVERIFIABLE_NO_GIT" }
+                  },
+                  "required": ["standards_verification_status"]
+                },
+                "then": {
+                  "required": ["trusted_artifact_digest"]
+                }
+              },
+              "playwright_user_journey_acceptance": {
+                "if": {
+                  "properties": { "applicability": { "const": "APPLICABLE" } },
+                  "required": ["applicability"]
+                },
+                "then": {
+                  "properties": {
+                    "execution_environment": { "const": "LIVE_PRODUCTION" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
     }
   },
   "additionalProperties": true

@@ -6,7 +6,7 @@ VERSION=2.12.0
 STATUS=ACTIVE
 SCOPE=跨项目生产级 CI/CD 与发布工程契约、统一 ReleaseProfile 分级发布架构 (PERSONAL_LOCAL 含 TIER_1_APP_PATCH/TIER_2_INFRA_OR_COST 分级预授权发布, MAINTAINER_RELEASE, HIGH_ASSURANCE) (AI-Engineering-Hub, AI-KB, vtip-ai-sidecar, vtip-platform-catalog)、12阶段标准发布流水线、审批交接契约、多部署模式适配、五态Commit一致性证明、强制自动化门禁、制品不可变性与技术中立回滚契约
 OWNER=AI Platform Governance Committee
-LAST_UPDATED=2026-12-18
+LAST_UPDATED=2026-12-20
 RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019, STD-030, STD-031, STD-033, STD-034, STD-035
 ```
 
@@ -111,6 +111,53 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 4. **蓝绿灰度四场景终验切流**：
    - 分布式控制面切换前 **MUST** 先通过灰度受控入口完成四项真实场景验收：① 全 PC 离线时的 7×24 混合检索与异步排单；② `STATELESS_WORKER` 上线追平与租约超时幂等回收；③ 热点十进制 `500,000,000` 字节硬熔断与撞名热点一票否决；④ 3-2-1 加密备份异机隔离解密恢复演练通过。四项全 `PASS` 后方可正式切流并保留快速回滚点。
 
+<a id="personal-local-cloud-anchor-remote-release"></a>
+#### 1.3.3 `PERSONAL_LOCAL` 云锚点远端发布、回滚与线上验收契约 (Cloud Anchor Remote Release, Rollback & Online Acceptance)
+
+当 `PERSONAL_LOCAL` 治理模式下的常驻服务部署目标指向受控远端私网云锚点（`deployment_target = CLOUD_CONTROL_ANCHOR`）时，治理权仍属于单一 Owner 个人日常模式（不强制引入团队 PR 或外部评审人），但跨主机远程变更与切流 **MUST** 满足以下九项工程安全契约，并与 [`STD-015 §6`](../12-acceptance/STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 及 [`STD-031 §5.3`](../12-acceptance/STD-031-runtime-acceptance-contract.md#cloud-anchor-and-user-journey-runtime-alignment) 协同生效：
+
+1. **八步最小受控发布链（8-Step Minimal Release Chain）**：
+   任何针对 `CLOUD_CONTROL_ANCHOR` 的日常生产发布 **MUST** 按严格因果顺序串行执行以下 8 步，任一步非零退出或超时立即中止正向推进：
+   - **① 本地代码与安全校验 (`local_code_and_security_verify`)**：从干净分支实跑单元、契约、集成测试、涉及前端改动时的隔离浏览器验证及 `STD-007` 零密钥扫描（`exit_code = 0`）。
+   - **② 候选构建 (`candidate_build`)**：构建候选制品，固化精确 40 位 `tested_commit` 与不可变制品摘要 `artifact_digest`。
+   - **③ 远端候选身份核验 (`remote_candidate_identity_verify`)**：远端节点接收或拉取制品后，切换前逐字节复核 `tested_commit` 与不可变 `artifact_digest`，拒绝浮动标签。
+   - **④ 候选启动与健康检查 (`candidate_startup_and_health_check`)**：在隔离候选运行槽位或独立候选实例拉起目标版本，通过技术中立存活与就绪探针核验。
+   - **⑤ 私有入口预检 (`private_entry_precheck`)**：经受控私网候选/灰度入口核验配置挂载、依赖连通与候选运行身份；**此时尚未切入线上正式流量**。
+   - **⑥ 受控原子切换或滚动替换 (`controlled_cutover`)**：仅在步骤 ①–⑤ 全部通过且回滚点已核验就绪后，按实例能力执行多实例滚动/蓝绿切换，或单实例预检后受控原子切换。
+   - **⑦ 线上正式入口验收 (`live_production_entry_acceptance`)**：针对切换后的**线上正式生产入口**独立核验可证实的运行身份（`LIVE_COMMIT == tested_commit` 及不可变制品身份），并执行核心业务冒烟及适用时的 [`STD-015 §6`](../12-acceptance/STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 探索式真实用户旅程验收。
+   - **⑧ 成功确认或自动回滚 (`final_confirmation_or_auto_rollback`)**：步骤 ⑦ 全部通过方可裁决为 `RELEASE_SUCCEEDED`；切流后若健康、运行身份或关键用户旅程任一失败，**MUST** 立即触发已授权自动回滚，并在回滚后对线上正式入口、旧版运行身份与业务可用性完成二次复验。
+2. **不可变发布身份记录（Immutable Release Identity）**：
+   - 发布记录 **MUST** 完整登记 `source_commit`（40 位小写十六进制 SHA）、`tested_commit`（40 位小写十六进制 SHA）、不可变构建 `artifact_digest`（如 `sha256:<64-hex>` 或 `registry/repo@sha256:<64-hex>`，须显式绑定制品类型）、`deployment_target`、`previous_running_version`、`candidate_running_version` 与 `final_running_version`。
+   - **严禁将裸 `:latest` 或 `:prev` 浮动标签作为唯一身份证明**；无不可变摘要与精确 40 位提交绑定的标签引用一律按身份不可核验阻断。
+3. **单写者发布互斥锁（Single-Writer Release Mutex）**：
+   - 每个 `deployment_target` 同一时刻 **MUST** 仅允许单一活跃发布写者持有发布锁（`single_active_writer = true`）。
+   - 发布锁 **MUST** 具备显式锁超时（`lock_timeout_seconds`）、进程崩溃恢复检视（`crash_recovery_supported = true`）与幂等重试（`idempotent_retry = true`）能力。
+   - **保护已核验回滚点**：并发运行、中断重试或失败候选 **MUST NOT** 覆盖尚未经线上终验通过前的既有已核验回滚点（如不得在候选未通过步骤 ⑦ 前将失败候选写入 `:prev` 槽位）。
+4. **受控私网远程连接安全（Controlled Remote Connection）**：
+   - 远程发布通道 **MUST** 运行于受控私有网络（如 WireGuard / Tailscale / 私有 VPC 通道）；**云锚点部署不等于必须公网裸露**（`public_exposure_required = false`），严禁开放无认证公网管理端口或 Docker TCP 端口。
+   - **强制校验目标主机身份**：**MUST** 校验远端主机密钥或服务端 mTLS 证书指纹（`host_identity_verified = true`），**MUST NOT** 关闭主机身份校验（严禁 `StrictHostKeyChecking=no`、`UserKnownHostsFile=/dev/null`、`--insecure` 或跳过 TLS 证书校验）。
+   - **最小权限、日志脱敏与超时失败退出**：远端执行账户遵循最小权限原则（`least_privilege = true`），全链路命令与日志严格脱敏（`logs_desensitized = true`），并强制设置显式连接超时、命令执行超时与非零立即失败退出（`fail_exit_enforced = true`）。
+5. **诚实切流策略（Honest Cutover Strategy）**：
+   - 具备多实例或双槽位热备能力的服务 **SHOULD** 采用受控滚动替换或蓝绿切流（`ROLLING_OR_BLUE_GREEN`）。
+   - 单实例服务（如独占本地文件锁或单槽位容器）允许采用“候选预检 + 受控原子切换”（`SINGLE_INSTANCE_ATOMIC_CUTOVER`）；若切换窗口存在短暂服务中断，**MUST** 诚实声明预计中断窗口与服务影响（`brief_downtime_declared = true`、`service_impact_declaration`），**MUST NOT** 虚假宣称零停机（`zero_downtime_claimed = true`）。
+6. **回滚点可核验契约（Verified Rollback Point Contract）**：
+   - 允许保留 `:prev` 作为运维便捷别名，但 **MUST ONLY** 在同时记录并核验以下五项事实后方有效：`previous_commit`（40 位 SHA）、`previous_image_digest`（或非容器不可变制品摘要，拒绝裸 `:prev`/`:latest`）、`previous_config_revision`、`data_compatibility_conclusion` 及 `rollback_point_verified = true`。
+   - 若回滚点未经核验（`rollback_point_verified != true`）或缺失上述不可变锚点，**MUST NOT** 宣称具备自动回滚能力（`auto_rollback_claimed = true`），且不得按 `TIER_1_APP_PATCH` 条件预授权自动放行。
+7. **故障恢复与五态终态严格区分（Failure Recovery & Five Terminal States）**：
+   - **预检失败零切流**：步骤 ③–⑤ 任一预检失败时 **MUST** 在切换前直接中止，**MUST NOT** 将未通过预检的候选切入线上正式流量。
+   - **切流后失败自动回滚与三重复验**：步骤 ⑥ 切流后若步骤 ⑦ 的健康检查、运行身份核验或关键真实用户旅程失败，**MUST** 触发已授权自动回滚，并在回滚后依次复验：① 线上正式入口可达与健康；② 运行时身份已恢复为 `previous_commit` / `previous_image_digest`；③ 核心业务可用性恢复正常。
+   - **五类终态显式区分（严禁回滚成功冒充新版本发布成功）**：发布记录与机器门禁 **MUST** 显式区分以下 5 种终态，且仅 `RELEASE_SUCCEEDED` 允许将本次发布判定为总体 `PASS`：
+     1) `RELEASE_SUCCEEDED`：全链路 8 步通过，线上正式入口运行目标新版本且身份、健康与关键业务旅程全部核验通过；
+     2) `RELEASE_FAILED_ROLLED_BACK`：本次新版本发布失败（切流前预检中止，或切流后验收失败并已完成自动回滚且旧版线上入口、身份与业务复验恢复）；**回滚成功证明故障已止血，但本次新版本发布结果 MUST 判定为失败/阻断，MUST NOT 报告为新版本发布 `PASS`**；
+     3) `RELEASE_FAILED_ROLLBACK_FAILED`：切流后验收失败且自动回滚失败，或回滚后线上入口/身份/业务复验仍未恢复，必须立即最高优先级阻断并告警 Owner；
+     4) `RUNTIME_IDENTITY_UNVERIFIABLE`：服务可响应但运行态无法提供可独立证实的 `LIVE_COMMIT` 或不可变构建制品身份（如精简无 Git 容器既无 Git 亦无受信任构建摘要清单），不得裁决为 `RELEASE_SUCCEEDED`；
+     5) `ACCEPTANCE_INCOMPLETE`：部署或基础健康探针已运行（或仅候选入口通过），但线上正式入口验收或必测真实用户旅程未执行、部分跳过或未闭环，不得裁决为 `RELEASE_SUCCEEDED`。
+8. **数据迁移安全护栏（Data Migration Guard）**：
+   - **切回旧镜像不等于数据库回滚**（`image_rollback_equals_db_rollback = false`）：凡包含数据库 Schema 或持久化状态结构变更的发布，严禁假定回退容器镜像即可自动恢复数据兼容性。
+   - **不可逆迁移升级治理**：不可逆或非向后兼容的数据迁移 **MUST** 归入 `TIER_2_INFRA_OR_COST`（§1.3.1），强制要求独立迁移与恢复评估（`independent_assessment_ref`）及 Owner 单独明确授权（`owner_authorization_status = OWNER_APPROVED`）；缺失验证过的备份恢复条件或回滚兼容性结论时，**MUST** 阻断自动推进。
+9. **线上正式入口验收铁律（Live Production Entry Acceptance Invariant）**：
+   - 候选端口、私网预检入口或灰度影子入口的 `PASS` 仅代表允许切流或候选自检通过，**MUST NEVER** 替代切换后针对线上正式生产入口且带可证实运行时身份（`LIVE_COMMIT` + 不可变制品摘要）的终验 `PASS`。
+
 2. **`MAINTAINER_RELEASE`（团队协作维护者发布模式）**：
    - **适用场景**：多人协同开发工程。
    - **协作机制**：标准本身不要求 PR。可由有权限的 Maintainer 在现有仓库规则下把受审代码提交到 `main`，依赖独立 `main` CI 与真实维护者授权发布；组织现存强制代码审查或分支保护不得绕过。团队审批和生产发布权限不得因取消 PR 而被取消。
@@ -124,7 +171,7 @@ RELATED_STANDARDS=STD-001, STD-007, STD-014, STD-015, STD-016, STD-017, STD-019,
 
 #### 可选本地记录校验
 
-在消费项目根目录执行 `python <Standards>/tools/validate_personal_local.py <记录.json>`。仅用于服务成功路径，失败日志另存。记录含 project_id、head、previous_commit（上一版源提交）、tested_commit、remote_main、build_commit、live_commit，均使用真实身份，提交为完整小写 SHA。read_only 为 true，health_path 为 /health。ui_changed 为布尔值，false 时附 diff_ref。runs 依次记录 unit、contract、integration、secrets、browser（仅界面变更）、merge、push、rollback_ready、deploy、health、live、core，每项含 name、command、log_ref 和整数 exit_code。命令与日志需脱敏。该格式不承载人工验收。
+在消费项目根目录执行 `python <Standards>/tools/validate_personal_local.py <记录.json>`。既有本机四步服务成功记录（`v3.2.x` 格式）无需补填云锚点、Playwright 深度旅程、额度账本或已退役双机 Local CPA 专属字段即可保持 100% 兼容校验通过；记录含 project_id、head、previous_commit（上一版源提交）、tested_commit、remote_main、build_commit、live_commit，均使用真实身份，提交为完整小写 SHA。read_only 为 true，health_path 为 /health。ui_changed 为布尔值，false 时附 diff_ref。runs 依次记录 unit、contract、integration、secrets、browser（仅界面变更）、merge、push、rollback_ready、deploy、health、live、core，每项含 name、command、log_ref 和整数 exit_code。当部署目标为 `CLOUD_CONTROL_ANCHOR` 或记录携带 `cloud_anchor_release`、`playwright_user_journey_acceptance`、`terminal_release_state` 等扩展块时，`tools/validate_personal_local.py` 同步强制校验 §1.3.1 分级预授权边界、§1.3.3 云锚点八步发布/互斥锁/主机身份/不可变回滚点/五态终态，以及 [`STD-015 §6`](../12-acceptance/STD-015-playwright-acceptance.md#discovery-driven-real-user-journey) 探索式真实用户旅程门禁，且禁止通过省略版本字段绕过当前适用安全门禁。命令与日志需脱敏。该格式不承载人工验收。
 
 本仓候选基线与交接生成器支持 `--candidate-pr-status NO_PR`，只接受显式个人模式和未分配 PR 的候选记录。指定 `--require-live-pr` 时仍须真实核验。个人本地自检保留历史身份契约断言，联网复验历史 PR 可设置 `STANDARDS_LIVE_GITHUB=1`，CI 环境仍执行。
 

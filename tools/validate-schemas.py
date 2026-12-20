@@ -1817,6 +1817,235 @@ def test_samples():
     except jsonschema.ValidationError:
         pass
 
+    # 28. v3.3.0 Cloud Anchor Remote Release & Discovery-Driven Playwright E2E Additive Schema Gates
+    rel_eng_v330_validator = jsonschema.validators.validator_for(rel_eng_schema)(rel_eng_schema)
+    rel_eng_v330_gate = rel_eng_v330_validator.evolve(schema={"$ref": "#/$defs/v330_release_gate"})
+    rel_eng_v330_gate.validate(sample_rel_eng)  # Legacy v3.2.x payload passes unchanged!
+
+    sha_target = "a" * 40
+    sha_prev = "b" * 40
+    dig_target = "sha256:" + "1" * 64
+    dig_prev = "sha256:" + "2" * 64
+    sample_rel_eng_v330 = json.loads(json.dumps(sample_rel_eng))
+    sample_rel_eng_v330["release_profile"] = "PERSONAL_LOCAL"
+    sample_rel_eng_v330["deployment_target"] = "CLOUD_CONTROL_ANCHOR"
+    sample_rel_eng_v330["terminal_release_state"] = "RELEASE_SUCCEEDED"
+    sample_rel_eng_v330["cloud_anchor_release"] = {
+        "release_steps": [
+            {"step": s, "executed": True, "status": "PASS", "exit_code": 0, "command": f"run-{s}", "log_ref": f"logs/{s}.log"}
+            for s in (
+                "local_code_and_security_verify",
+                "candidate_build",
+                "remote_candidate_identity_verify",
+                "candidate_startup_and_health_check",
+                "private_entry_precheck",
+                "controlled_cutover",
+                "live_production_entry_acceptance",
+                "final_confirmation_or_auto_rollback",
+            )
+        ],
+        "release_identity": {
+            "source_commit": sha_target,
+            "tested_commit": sha_target,
+            "artifact_kind": "OCI_MANIFEST_DIGEST",
+            "artifact_digest": dig_target,
+            "deployment_target": "CLOUD_CONTROL_ANCHOR",
+            "previous_running_version": f"v0.20.0@{sha_prev[:12]}",
+            "candidate_running_version": f"v0.20.1@{sha_target[:12]}",
+            "final_running_version": f"v0.20.1@{sha_target[:12]}",
+        },
+        "release_mutex": {
+            "deployment_target": "CLOUD_CONTROL_ANCHOR",
+            "lock_holder": "deploy-oci-161-lock-001",
+            "single_active_writer": True,
+            "lock_timeout_seconds": 300,
+            "crash_recovery_supported": True,
+            "idempotent_retry": True,
+            "preserve_verified_rollback_point": True,
+            "concurrent_overwrite_detected": False,
+        },
+        "remote_connection": {
+            "network_plane": "CONTROLLED_PRIVATE_NETWORK",
+            "public_exposure_required": False,
+            "host_identity_verified": True,
+            "strict_host_key_checking_disabled": False,
+            "least_privilege": True,
+            "logs_desensitized": True,
+            "connect_timeout_seconds": 15,
+            "command_timeout_seconds": 120,
+            "fail_exit_enforced": True,
+        },
+        "cutover_strategy": {
+            "strategy": "SINGLE_INSTANCE_ATOMIC_CUTOVER",
+            "multi_instance_capable": False,
+            "candidate_precheck_passed": True,
+            "cutover_executed": True,
+            "zero_downtime_claimed": False,
+            "brief_downtime_declared": True,
+            "expected_downtime_seconds": 3,
+            "service_impact_declaration": "Brief <5s atomic container switch over private network",
+        },
+        "rollback_point": {
+            "convenience_alias": ":prev",
+            "previous_commit": sha_prev,
+            "previous_image_digest": dig_prev,
+            "previous_config_revision": "cfg-rev-20261219-01",
+            "data_compatibility_conclusion": "BACKWARD_COMPATIBLE",
+            "rollback_point_verified": True,
+            "auto_rollback_claimed": True,
+        },
+        "data_migration_guard": {
+            "has_schema_or_data_migration": False,
+            "reversible": True,
+            "image_rollback_equals_db_rollback": False,
+            "independent_assessment_ref": None,
+            "owner_authorization_status": "NOT_REQUIRED",
+            "backup_restore_verified": True,
+            "auto_progression_blocked": False,
+        },
+        "online_acceptance": {
+            "candidate_entry_status": "PASS",
+            "live_production_entry_status": "PASS",
+            "live_entry_url": "https://hub.in.private/health",
+            "is_candidate_port_substituted": False,
+            "runtime_identity_verified": True,
+            "observed_live_commit": sha_target,
+            "rollback_triggered": False,
+            "evidence_origin": "LIVE_PRODUCTION",
+            "terminal_state": "RELEASE_SUCCEEDED",
+        },
+    }
+    jsonschema.validate(instance=sample_rel_eng_v330, schema=rel_eng_schema)
+    rel_eng_v330_gate.validate(sample_rel_eng_v330)
+
+    # Negative: rollback reported as pipeline_status=PASS MUST fail v330_release_gate
+    bad_rollback_pass = json.loads(json.dumps(sample_rel_eng_v330))
+    bad_rollback_pass["terminal_release_state"] = "RELEASE_FAILED_ROLLED_BACK"
+    if rel_eng_v330_gate.is_valid(bad_rollback_pass):
+        raise AssertionError("Failed negative test: RELEASE_FAILED_ROLLED_BACK was accepted with pipeline_status=PASS!")
+
+    # Negative: bare :latest artifact_digest MUST fail release-engineering schema
+    bad_latest_digest = json.loads(json.dumps(sample_rel_eng_v330))
+    bad_latest_digest["cloud_anchor_release"]["release_identity"]["artifact_digest"] = "ai-hub:latest"
+    try:
+        jsonschema.validate(instance=bad_latest_digest, schema=rel_eng_schema)
+        raise AssertionError("Failed negative test: bare :latest artifact_digest was accepted!")
+    except jsonschema.ValidationError:
+        pass
+
+    runtime_acc_v330_validator = jsonschema.validators.validator_for(runtime_acc_schema)(runtime_acc_schema)
+    runtime_acc_v330_gate = runtime_acc_v330_validator.evolve(schema={"$ref": "#/$defs/v330_runtime_acceptance_gate"})
+    runtime_acc_v330_gate.validate(sample_runtime_acc)  # Legacy v3.2.x payload passes unchanged!
+
+    sample_runtime_acc_v330 = json.loads(json.dumps(sample_runtime_acc))
+    sample_runtime_acc_v330["deployment_target"] = "CLOUD_CONTROL_ANCHOR"
+    sample_runtime_acc_v330["entry_kind"] = "LIVE_PRODUCTION_ENTRY"
+    sample_runtime_acc_v330["evidence_origin"] = "LIVE_PRODUCTION"
+    sample_runtime_acc_v330["terminal_release_state"] = "RELEASE_SUCCEEDED"
+    sample_runtime_acc_v330["playwright_user_journey_acceptance"] = {
+        "applicability": "APPLICABLE",
+        "access_topology": "REMOTE_PRIVATE_OR_CLOUD",
+        "execution_environment": "LIVE_PRODUCTION",
+        "ui_navigation_enforced": True,
+        "api_usage_boundary": "SETUP_AND_INDEPENDENT_POST_VERIFY_ONLY",
+        "status_cards": [
+            {
+                "card_id": "cloud-cpa-card",
+                "rendered_state": "ONLINE",
+                "observer": "hub-control-plane",
+                "observed_at": "2026-12-20T06:00:00Z",
+                "source": "/api/runtime/health",
+                "underlying_condition": "HEALTHY_FRESH",
+                "is_stale": False,
+            },
+            {
+                "card_id": "protected-vault-card",
+                "rendered_state": "UNAUTHORIZED",
+                "observer": "browser-session-probe",
+                "observed_at": "2026-12-20T06:00:01Z",
+                "source": "/api/vault/status",
+                "underlying_condition": "AUTH_FAILURE",
+                "is_stale": False,
+            },
+        ],
+        "loopback_link_audit": {
+            "applicability": "APPLICABLE",
+            "checked_surfaces": ["nav", "links", "downloads", "assets", "apis", "websockets", "redirects"],
+            "inspected_urls": [
+                {"surface": "apis", "url": "https://hub.in.private/api/models", "deployment_semantics": "REMOTE_SERVER_ENDPOINT"},
+                {"surface": "apis", "url": "https://127.0.0.1:8443/v1/health", "deployment_semantics": "LOOPBACK_MTLS"},
+            ],
+            "dead_loopback_links": [],
+        },
+        "quota_lifecycle_audit": {
+            "applicability": "APPLICABLE",
+            "normal_settlement_verified": True,
+            "fail_or_cancel_release_verified": True,
+            "timeout_reclamation_verified": True,
+            "duplicate_callback_idempotent": True,
+            "worker_offline_lease_recovered": True,
+            "ui_matches_authoritative_ledger": True,
+            "orphaned_pending_reservations": 0,
+            "manual_ledger_wipe_or_db_edit_used": False,
+        },
+        "discovery_counterexamples": [
+            {"category": c, "status": "PASS", "justification_or_evidence": f"Verified {c} via Playwright trace"}
+            for c in (
+                "first_visit",
+                "empty_state",
+                "slow_response",
+                "unauthorized",
+                "refresh",
+                "back",
+                "duplicate_submit",
+                "error_recovery",
+                "cross_device_access",
+                "worker_offline",
+                "service_recovery",
+                "network_change",
+            )
+        ],
+        "production_safety": {
+            "isolated_recoverable_test_data": True,
+            "formal_knowledge_approved": False,
+            "real_user_records_mutated": False,
+            "unauthorized_paid_model_calls": 0,
+            "inference_mode": "READ_ONLY_NO_INFERENCE",
+        },
+        "scenarios": [
+            {
+                "scenario_id": "JOURNEY-HUB-001",
+                "user_goal": "Inspect model routing status and verify quota ledger persistence across reload",
+                "entry_and_runtime_identity": f"https://hub.in.private | LIVE_COMMIT={sha_target}",
+                "core_actions": ["Open dashboard menu", "Filter active routes", "Reload browser page"],
+                "assertions": ["Status card shows fresh observer timestamp", "Quota pending count equals 0 after reload"],
+                "actual_result": "PASS",
+                "failure_or_trace_ref": "traces/journey-hub-001.zip",
+                "cleanup_result": "READ_ONLY_NO_CLEANUP_REQUIRED",
+            }
+        ],
+    }
+    jsonschema.validate(instance=sample_runtime_acc_v330, schema=runtime_acc_schema)
+    runtime_acc_v330_gate.validate(sample_runtime_acc_v330)
+
+    # Negative: stale status card rendered as ONLINE MUST fail runtime-acceptance schema
+    bad_stale_online = json.loads(json.dumps(sample_runtime_acc_v330))
+    bad_stale_online["playwright_user_journey_acceptance"]["status_cards"][0]["is_stale"] = True
+    try:
+        jsonschema.validate(instance=bad_stale_online, schema=runtime_acc_schema)
+        raise AssertionError("Failed negative test: stale status card rendered as ONLINE was accepted!")
+    except jsonschema.ValidationError:
+        pass
+
+    # Negative: remote server endpoint pointing to 127.0.0.1 MUST fail runtime-acceptance schema
+    bad_remote_loopback = json.loads(json.dumps(sample_runtime_acc_v330))
+    bad_remote_loopback["playwright_user_journey_acceptance"]["loopback_link_audit"]["inspected_urls"][0]["url"] = "http://127.0.0.1:8080/api/models"
+    try:
+        jsonschema.validate(instance=bad_remote_loopback, schema=runtime_acc_schema)
+        raise AssertionError("Failed negative test: remote loopback dead link was accepted!")
+    except jsonschema.ValidationError:
+        pass
+
     print(f"Sample validation PASS: Standards {(ROOT / 'VERSION').read_text().strip()}.")
     return True
 
