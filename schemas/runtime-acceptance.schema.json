@@ -81,7 +81,42 @@
         "platform": { "type": "string" },
         "python_version": { "type": "string" },
         "technology_stack": { "type": "string" },
-        "docker_bound": { "type": "boolean" }
+        "docker_bound": { "type": "boolean" },
+        "locked_standards_commit": {
+          "type": ["string", "null"],
+          "description": "Locked Standards peeled commit from consumer standards.lock.json (STD-012 F11)"
+        },
+        "standards_source": {
+          "type": "string",
+          "description": "Provenance source for runtime Standards identity verification"
+        },
+        "standards_actual_commit": {
+          "type": "string",
+          "description": "Verified 40-hex commit or explicit UNVERIFIED when Git is unavailable without trusted alternative"
+        },
+        "standards_verification_status": {
+          "type": "string",
+          "enum": ["MATCH", "MISMATCH", "UNVERIFIABLE_NO_GIT", "NOT_VERIFIABLE", "UNKNOWN"]
+        },
+        "standards_verification_reason": {
+          "type": "string",
+          "description": "Machine reason code (e.g. CONTAINER_GIT_UNAVAILABLE, VERIFIED_EXACT_MATCH, TRUSTED_ARTIFACT_DIGEST_VERIFIED)"
+        },
+        "worktree_relation": {
+          "type": "string",
+          "enum": [
+            "EXACT_LOCK_MATCH",
+            "UPSTREAM_NEWER_RELEASE_LOCKED_SNAPSHOT",
+            "DIVERGED_OR_MISMATCH",
+            "DIRTY_WORKTREE",
+            "UNKNOWN"
+          ]
+        },
+        "drift_verification_status": {
+          "type": "string",
+          "enum": ["MATCH", "MISMATCH", "UNKNOWN"],
+          "description": "Explicit 3-way drift verification status distinguishing verified match, verified mismatch, and unverified unknown"
+        }
       }
     },
     "stages": {

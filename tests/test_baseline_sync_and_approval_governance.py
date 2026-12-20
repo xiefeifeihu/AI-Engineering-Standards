@@ -2473,6 +2473,93 @@ class TestBaselineSyncAndApprovalGovernance(unittest.TestCase):
                     f"Expected REMOTE_LOCK_TAG_MISMATCH, got: {drift_res}",
                 )
 
+    def test_a01_self_lock_and_consumer_remote_tag_verification_matrix(self) -> None:
+        """A01 full matrix: missing remote tag, tag object replaced, peeled mismatch, network offline, prior CI failure, consumer strict block."""
+        lock_data = json.loads((ROOT / "standards.lock.json").read_text(encoding="utf-8"))
+        locked_tag = lock_data["tag"]
+        locked_obj = lock_data["tag_object_sha"]
+        locked_peeled = lock_data["peeled_commit"]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cons = Path(tmp) / "consumer_repo"
+            cons.mkdir(parents=True, exist_ok=True)
+            _copy_minimal_valid_project(cons)
+            shutil.copy2(ROOT / "standards.lock.json", cons / "standards.lock.json")
+            shutil.copy2(ROOT / "engineering-manifest.yaml", cons / "engineering-manifest.yaml")
+            m_txt = (cons / "engineering-manifest.yaml").read_text(encoding="utf-8")
+            m_txt = m_txt.replace(
+                'repository: "xiefeifeihu/AI-Engineering-Standards"',
+                'repository: "xiefeifeihu/AI-KB"',
+            ).replace(
+                'standards:\n  repository: "xiefeifeihu/AI-KB"',
+                'standards:\n  repository: "xiefeifeihu/AI-Engineering-Standards"',
+            )
+            (cons / "engineering-manifest.yaml").write_text(m_txt, encoding="utf-8")
+
+            # 1. Remote tag missing (absent from live tag_refs) under MAIN_CI_FAILED, NOT_VERIFIABLE CI, and PASS discovery -> MUST BLOCK for BOTH self and consumer
+            missing_tag_mocks = [
+                {
+                    "status": "BLOCK",
+                    "ci_run_id": 50013482281,
+                    "reason": "MAIN_CI_FAILED: Required workflow '.github/workflows/standards-ci.yml' concluded 'failure'",
+                    "tag_refs": {"refs/tags/v3.0.0": "a" * 40, "refs/tags/v3.0.0^{}": "b" * 40},
+                },
+                {
+                    "status": "NOT_VERIFIABLE",
+                    "remote_latest_status": "NOT_VERIFIABLE",
+                    "tag": "v3.9.9",
+                    "tag_refs": {"refs/tags/v3.9.9": "a" * 40, "refs/tags/v3.9.9^{}": "b" * 40},
+                },
+                {
+                    "status": "PASS",
+                    "remote_latest_status": "PASS",
+                    "tag": "v3.9.9",
+                    "tag_object_sha": "a" * 40,
+                    "peeled_commit": "b" * 40,
+                    "tag_refs": {"refs/tags/v3.9.9": "a" * 40, "refs/tags/v3.9.9^{}": "b" * 40},
+                },
+            ]
+            for idx, mock_ret in enumerate(missing_tag_mocks):
+                with self.subTest(missing_remote_tag_case=idx):
+                    with patch("tools.standards_sync.core.discover_latest_official_tag", return_value=mock_ret):
+                        for label, target in (("self", ROOT), ("consumer", cons)):
+                            res = verify_project_lock(project_root=target, standards_root=ROOT, remote_url=str(ROOT))
+                            self.assertEqual(res["status"], "BLOCK", f"{label} case {idx}: {res}")
+                            self.assertFalse(res.get("offline_verified_lock"), f"{label} case {idx} must not claim offline_verified_lock")
+
+            # 2. Tag object replaced (peeled unchanged) & peeled mismatched (tag object unchanged) -> MUST BLOCK for BOTH self and consumer
+            tamper_cases = [
+                ("tag_object_replaced", {"refs/tags/" + locked_tag: "f" * 40, "refs/tags/" + locked_tag + "^{}": locked_peeled}),
+                ("peeled_mismatched", {"refs/tags/" + locked_tag: locked_obj, "refs/tags/" + locked_tag + "^{}": "e" * 40}),
+            ]
+            for label_t, bad_refs in tamper_cases:
+                for disc_status in ("PASS", "NOT_VERIFIABLE", "BLOCK"):
+                    with self.subTest(tamper=label_t, disc_status=disc_status):
+                        mock_ret = {
+                            "status": disc_status,
+                            "remote_latest_status": disc_status,
+                            "tag": "v3.9.9",
+                            "tag_object_sha": "a" * 40,
+                            "peeled_commit": "b" * 40,
+                            "reason": "MAIN_CI_FAILED: synthetic" if disc_status == "BLOCK" else None,
+                            "tag_refs": bad_refs,
+                        }
+                        with patch("tools.standards_sync.core.discover_latest_official_tag", return_value=mock_ret):
+                            for repo_kind, target in (("self", ROOT), ("consumer", cons)):
+                                res = verify_project_lock(project_root=target, standards_root=ROOT, remote_url=str(ROOT))
+                                self.assertEqual(res["status"], "BLOCK", f"{repo_kind} {label_t} {disc_status}: {res}")
+
+            # 3. Genuine remote network failure (simulate_offline=True) -> NOT_VERIFIABLE with offline_verified_lock=True, errors=[]
+            net_self = verify_project_lock(project_root=ROOT, standards_root=ROOT, simulate_offline=True)
+            self.assertEqual(net_self["status"], "NOT_VERIFIABLE")
+            self.assertTrue(net_self.get("offline_verified_lock"))
+            self.assertEqual(net_self.get("errors"), [])
+
+            # 4. Workflow acceptance rule check: exit_code=2 accepted ONLY when status=='NOT_VERIFIABLE', offline_verified_lock=True, errors=[]
+            wf_text = (ROOT / ".github" / "workflows" / "standards-ci.yml").read_text(encoding="utf-8")
+            self.assertIn("data.get('status') == 'NOT_VERIFIABLE'", wf_text)
+            self.assertIn("data.get('offline_verified_lock') is True", wf_text)
+
     def test_c3_version_file_consistency_verification(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             dst = Path(tmp)

@@ -34,6 +34,7 @@ from tools.standards_sync.core import (
     discover_latest_official_tag,
     prepare_upgrade_candidate,
     promote_upgrade,
+    resolve_runtime_standards_identity,
     rollback_lock,
     validate_upgrade_candidate,
     verify_project_lock,
@@ -139,6 +140,16 @@ def main(argv: list[str] | None = None) -> int:
     # 9. recover-tx
     p_rc = sub.add_parser("recover-tx", help="Detect and recover from an interrupted transaction")
     p_rc.add_argument("--project-root", default=".", help="Target consumer project root directory")
+
+    # 10. runtime-identity (F11: container without Git honest runtime Standards identity)
+    p_ri = sub.add_parser(
+        "runtime-identity",
+        help="Resolve Standards runtime identity honestly across host and slim no-Git containers (STD-012 / F11)",
+    )
+    p_ri.add_argument("--project-root", default=".", help="Target consumer project root directory")
+    p_ri.add_argument("--artifact-manifest", default=None, help="Optional trusted read-only artifact SHA-256 manifest JSON")
+    p_ri.add_argument("--build-identity", default=None, help="Optional trusted build identity JSON")
+    p_ri.add_argument("--host-verification", default=None, help="Optional independent host-side verification record JSON")
 
     args = parser.parse_args(argv)
     std_root = Path(args.standards_root).resolve() if args.standards_root else None
@@ -258,6 +269,25 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(json.dumps({"status": "RECOVERY_FAILED", "error": rec_err}, indent=2))
             return 1
+
+    if args.subcommand == "runtime-identity":
+        art_m = json.loads(Path(args.artifact_manifest).read_text(encoding="utf-8")) if args.artifact_manifest else None
+        bld_id = json.loads(Path(args.build_identity).read_text(encoding="utf-8")) if args.build_identity else None
+        host_rec = json.loads(Path(args.host_verification).read_text(encoding="utf-8")) if args.host_verification else None
+        res = resolve_runtime_standards_identity(
+            project_root=Path(args.project_root),
+            standards_root=std_root,
+            trusted_artifact_manifest=art_m,
+            trusted_build_identity=bld_id,
+            host_verification_record=host_rec,
+        )
+        print(json.dumps(res, indent=2))
+        st = res.get("standards_verification_status")
+        if st == "MATCH":
+            return 0
+        if st in ("UNVERIFIABLE_NO_GIT", "NOT_VERIFIABLE", "UNKNOWN"):
+            return 2
+        return 1
 
     return 1
 

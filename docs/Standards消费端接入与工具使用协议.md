@@ -152,6 +152,13 @@ AI-HUB H1 的只读实例（仅供核验，不是其他工程默认值）：v2.1
 - 编程智能体严禁参与或自批审批（`CODING_AGENT` 角色强阻断）；严禁智能体执行 PR 合并；废除未实现的 `SIGNED_OWNER_EVENT` 伪枚举。
 - 针对 `STANDARDS_LOCK_PROMOTION` 和 `LOCK_ROLLBACK`，强制要求双向绑定，严禁使用单 Commit 遗留旁路绕过。
 
+### 4.5 精简容器无 Git 环境的运行身份契约（`STD-012` §3 / `F11`）
+
+- 生产精简镜像（例如 `python:3.12-slim-bookworm`）**不要求**安装 `git` CLI，也不要求向容器暴露宿主机 `.git`、凭据或扩大容器权限。
+- 消费仓的锁定身份（`locked_standards_commit`）固定读取自 `standards.lock.json`；当容器内调用 `git` 产生 `FileNotFoundError` 且缺少可信替代证据时，工具与运行态健康接口 **MUST** 诚实返回 `standards_actual_commit=UNVERIFIED`、`standards_verification_status=UNVERIFIABLE_NO_GIT`、`standards_verification_reason=CONTAINER_GIT_UNAVAILABLE`、`worktree_relation=UNKNOWN` 与 `drift_verification_status=UNKNOWN`。
+- 严禁虚构 `MATCH`（未核验不等于已确认无差异），也严禁因 `FileNotFoundError` 伪造 `DIRTY` / `MISMATCH` 或多个 `BLOCK_MISMATCH`。
+- 消费端可选用正式只读制品 SHA-256 摘要清单、可信构建身份或独立宿主机核验记录（须显式标注 `evidence_source` 与观测时间）进行无 Git 核验；官方只读入口为 `python tools/standards_sync/cli.py runtime-identity --project-root <DIR>`。正式发布与执行门禁依赖真实制品身份时，不得将 `UNVERIFIABLE_NO_GIT` 降级放行。
+
 ## 5. 每次任务启动与工具调用顺序
 
 在消费工程根目录运行：

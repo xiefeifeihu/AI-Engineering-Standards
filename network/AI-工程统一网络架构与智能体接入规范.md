@@ -587,6 +587,8 @@ WSL Docker Egress Gateway
 
 ### 3.2.1 Docker Shared Inference Gateway (容器共享推理网关)
 
+> **STD-002 v2.0.0 权威更正声明**：本节下方早期的 `127.0.0.1:8317 (cpa-local)` 与 `18317 (cpa-cloud)` 隧道示例属于历史参考记录，已被 [`STD-002`](../standards/00-governance/STD-002-resource-ownership.md)（v2.0.0）正式更正：宿主 Local CPA 端口为 `127.0.0.1:18117`，Cloud CPA 官方入口为私有直连 HTTPS `https://cpa.in.ecarx.eu.org/v1`，历史 `18317`/`18318` SSH 隧道永久废弃（`PERMANENTLY_DEPRECATED`）且禁止 `18318 -> 18317` 失效转发映射；完整观测证明 `18317`/`18318` 无监听满足历史隧道清退门禁。
+
 除了出站代理中继之外，跨工程 Docker 容器访问宿主机共享 AI 推理资源（Ollama、Local CPA、Cloud CPA 隧道）同样受到宿主安全回环（127.0.0.1）隔离保护。
 
 ```text

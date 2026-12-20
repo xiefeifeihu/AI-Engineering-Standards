@@ -43,9 +43,14 @@ content_sha256: null
 
 ## 2.1 后续候选提案登记 (`PROPOSED` / 非本轮合入阻断)
 
+> 完整跨工程现行条款定位、缺口、兼容性风险与测试建议参见 `docs/proposals/PROPOSAL-AIKB-CANDIDATE-STANDARDS-FEEDBACK-ASSESSMENT.md`（全部条目严格保持 `PROPOSED`，不扩大 `Std-030` 范围，不预占未核验新 `TASK_ID`）。
+
 | 候选编号 | 提案摘要 | 审批状态 | 范围约束 |
 | :--- | :--- | :--- | :--- |
-| **`CAND-PL-001`** | `PROPOSED`: 区分 `personal_local_direct_release_enabled` 与真实资料读取、外发授权、正式知识写入、破坏性数据迁移等独立权限边界。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅作后续候选登记；不改变现行 `STD-032` / `STD-034` 正式授权含义，不构成 Std-030 本轮合入阻断。 |
+| **`CAND-PL-001`**（主题 D） | `PROPOSED`: 区分 `personal_local_direct_release_enabled` 与真实资料读取、外发授权、正式知识晋升、生产基础设施操作等独立权限边界。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅作后续候选登记；不改变现行 `STD-032` / `STD-034` 正式授权含义，不构成 Std-030 本轮合入阻断。 |
+| **主题 A（待立项）** | `PROPOSED`: 已核实本地零外部计费调用（`LOCAL_ZERO_COST`）执行超时与项目级费用 `UNKNOWN` 冻结解耦；分离成本、执行终态、资源占用与单 Run 迭代保护；严禁放宽 `UPSTREAM_BILLABLE`、免费可转收费与未知计费分类风险防护。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅登记现行条款定位与影响评估（涉及 `STD-028` / `STD-030`）；不在 Std-030 分支扩大修改。 |
+| **主题 B（待立项）** | `PROPOSED`: 收费受限时经显式授权自动降级至受信任本地模型，强制披露原选模型、实际模型、降级原因与质量差异，保留数据授权、显式模型锁定、能力门槛与既有收费风险审计。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅登记现行条款定位与影响评估（涉及 `STD-024` / `STD-028` / `STD-030`）；不在 Std-030 分支扩大修改。 |
+| **主题 C（待立项）** | `PROPOSED`: 长任务与 `/health` 及交互 API 并发验收、真实挂载目录预览零正文读取、Windows OneDrive 占位及跨 WSL/Docker 挂载安全、合成数据驱动的 Playwright 关键旅程（严禁要求真实个人资料）。 | `PROPOSED`（未获 `OWNER_APPROVED`） | 仅登记现行条款定位与影响评估（涉及 `STD-012` / `STD-014` / `STD-015` / `STD-031`）；不在 Std-030 分支扩大修改。 |
 
 ## 3. 迁移与演进关联文档
 

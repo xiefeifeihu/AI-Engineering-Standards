@@ -100,7 +100,7 @@ jobs:
 
       - name: Verify Official Standards Sync Tool & Lock Contract (STD-034)
         run: |
-          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'tools/standards_sync/cli.py', 'verify-lock', '--project-root', '.'], capture_output=True, text=True, encoding='utf-8'); print(p.stdout); print(p.stderr, file=sys.stderr); data = json.loads(p.stdout); ok = (p.returncode == 0) or (p.returncode == 2 and data.get('offline_verified_lock') is True and not data.get('errors')); sys.exit(0 if ok else (p.returncode or 1))"
+          python -c "import json, subprocess, sys; p = subprocess.run([sys.executable, 'tools/standards_sync/cli.py', 'verify-lock', '--project-root', '.'], capture_output=True, text=True, encoding='utf-8'); print(p.stdout); print(p.stderr, file=sys.stderr); data = json.loads(p.stdout); ok = (p.returncode == 0 and data.get('status') == 'PASS') or (p.returncode == 2 and data.get('status') == 'NOT_VERIFIABLE' and data.get('offline_verified_lock') is True and not data.get('errors')); sys.exit(0 if ok else (p.returncode or 1))"
           python tools/standards_sync/cli.py compare --project-root . --to-ref WORKTREE
 
       - name: Run Consumer Integration Contract Tests

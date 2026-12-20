@@ -20,6 +20,7 @@ Zero Secrets Principle:
 from __future__ import annotations
 
 import argparse
+from datetime import datetime
 import ipaddress
 import json
 import os
@@ -35,6 +36,7 @@ import urllib.request
 
 OFFICIAL_CLOUD_CPA_BASE = "https://cpa.in.ecarx.eu.org/v1"
 FORBIDDEN_LEGACY_TUNNEL_PORTS = {18317, 18318}
+REQUIRED_LEGACY_OBSERVATION_PORTS = frozenset({18317, 18318})
 ALLOWED_DOCKER_BRIDGE_TARGETS = {
     ("127.0.0.1", 11434),
     ("127.0.0.1", 18117),
@@ -63,6 +65,7 @@ _SSH_PROCESS_NAMES = {
 }
 _PORT_DIGITS_RE = re.compile(r"^[0-9]{1,5}$")
 _DOCKER_BRIDGE_SCRIPT_NAME = "docker-inference-gateway.py"
+_HUB_CANDIDATE_GATEWAY_SCRIPT_NAME = "hub-docker-inference-gateway.py"
 
 RESOURCES = [
     {
@@ -189,7 +192,11 @@ def parse_loopback_forwarding_target(
         return False, None, f"forwarding target host '{host_str}' is not a valid loopback address"
 
     if port_num in FORBIDDEN_LEGACY_TUNNEL_PORTS:
-        return False, None, f"forwarding target port {port_num} is in forbidden legacy tunnel range"
+        return (
+            False,
+            None,
+            f"RETIRED_TUNNEL_FORWARDING_TARGET: forwarding target port {port_num} is in forbidden legacy tunnel range (e.g. 18318 -> 18317 retired mapping rejected)",
+        )
 
     valid_ports = allowed_ports if allowed_ports is not None else {11434, 18117}
     if port_num not in valid_ports:
@@ -446,6 +453,231 @@ def evaluate_legacy_port_listeners(listeners: list[dict]) -> dict:
     }
 
 
+def _is_valid_iso8601_utc(value: object) -> bool:
+    if not isinstance(value, str) or not value.strip():
+        return False
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return dt.tzinfo is not None
+
+
+def _extract_covered_ports(scan_scope: object) -> tuple[bool, set[int], str]:
+    """Parse scan_scope and verify whether required legacy ports {18317, 18318} were explicitly covered."""
+    if isinstance(scan_scope, dict):
+        raw_ports = (
+            scan_scope.get("ports")
+            if "ports" in scan_scope
+            else scan_scope.get("checked_ports")
+            if "checked_ports" in scan_scope
+            else scan_scope.get("required_ports_checked")
+        )
+        if scan_scope.get("complete") is False or scan_scope.get("scope_complete") is False:
+            return False, set(), "scan_scope explicitly marked incomplete"
+        if isinstance(raw_ports, list):
+            covered: set[int] = set()
+            for p in raw_ports:
+                pnum, _ = _parse_port_value(p)
+                if pnum is not None:
+                    covered.add(pnum)
+            missing = sorted(REQUIRED_LEGACY_OBSERVATION_PORTS - covered)
+            if missing:
+                return False, covered, f"scan_scope missing required legacy ports {missing}"
+            return True, covered, "OK"
+        if str(scan_scope.get("mode") or "").strip().upper() in ("ALL_TCP_LISTENERS", "FULL_HOST_AND_BRIDGE_TCP"):
+            return True, set(REQUIRED_LEGACY_OBSERVATION_PORTS), "OK"
+        return False, set(), "scan_scope must explicitly list checked ports covering 18317 and 18318"
+    if isinstance(scan_scope, list):
+        covered = set()
+        for p in scan_scope:
+            pnum, _ = _parse_port_value(p)
+            if pnum is not None:
+                covered.add(pnum)
+        missing = sorted(REQUIRED_LEGACY_OBSERVATION_PORTS - covered)
+        if missing:
+            return False, covered, f"scan_scope missing required legacy ports {missing}"
+        return True, covered, "OK"
+    return False, set(), "scan_scope missing or invalid"
+
+
+def evaluate_listener_observation_evidence(observation: object) -> dict:
+    """Strictly evaluate listener observation evidence for formal cutover certification (F04 / F07).
+
+    Explicitly separates 8 observation states:
+      1. NOT_COLLECTED               -> status=NOT_RUN, passed=False
+      2. UNPROVEN_EMPTY_LIST         -> status=NOT_VERIFIABLE, passed=False
+      3. VERIFIED_ZERO_LISTENERS     -> status=PASS, passed=True
+      4. PARTIAL_COLLECTION          -> status=NOT_VERIFIABLE, passed=False
+      5. COLLECTION_FAILED           -> status=FAIL, passed=False
+      6. VERIFIED_LEGACY_DOCKER_BRIDGE -> status=PASS, passed=True
+      7. CONFIRMED_SSH_TUNNEL        -> status=FAIL, passed=False
+      8. UNVERIFIED_OR_INVALID_TARGET -> status=FAIL, passed=False
+    (Also rejects bare non-empty lists without formal provenance as MISSING_COLLECTION_PROVENANCE -> NOT_VERIFIABLE.)
+    """
+    base_result = {
+        "status": "NOT_RUN",
+        "passed": False,
+        "observation_state": "NOT_COLLECTED",
+        "collection_provenance_verified": False,
+        "zero_legacy_listeners_verified": False,
+        "collected_at": None,
+        "collector": None,
+        "scan_scope": None,
+        "collection_status": None,
+        "evaluated": [],
+        "forbidden_legacy_ssh_tunnel_ports": [],
+        "reserved_port_violations": [],
+        "unverified_sources": [],
+        "verified_docker_bridges": [],
+        "errors": [],
+    }
+
+    if observation is None:
+        base_result["errors"].append("LISTENER_OBSERVATION_NOT_COLLECTED: no listener observation evidence provided")
+        return base_result
+
+    # Bare list without provenance envelope
+    if isinstance(observation, list):
+        if len(observation) == 0:
+            base_result["status"] = "NOT_VERIFIABLE"
+            base_result["observation_state"] = "UNPROVEN_EMPTY_LIST"
+            base_result["errors"].append(
+                "LISTENER_UNPROVEN_EMPTY_LIST: empty listener array without collection provenance (collected_at, collector, scan_scope, collection_status=COMPLETE)"
+            )
+            return base_result
+        raw_eval = evaluate_legacy_port_listeners(observation)
+        base_result.update(raw_eval)
+        if raw_eval["forbidden_legacy_ssh_tunnel_ports"]:
+            base_result["status"] = "FAIL"
+            base_result["passed"] = False
+            base_result["observation_state"] = "CONFIRMED_SSH_TUNNEL"
+            base_result["errors"].append(
+                f"LISTENER_CONFIRMED_SSH_TUNNEL: ports={raw_eval['forbidden_legacy_ssh_tunnel_ports']}"
+            )
+            return base_result
+        if raw_eval["reserved_port_violations"] or raw_eval["unverified_sources"]:
+            base_result["status"] = "FAIL"
+            base_result["passed"] = False
+            base_result["observation_state"] = "UNVERIFIED_OR_INVALID_TARGET"
+            base_result["errors"].append(
+                "LISTENER_UNVERIFIED_OR_INVALID_TARGET: listener classification failed"
+            )
+            return base_result
+        base_result["status"] = "NOT_VERIFIABLE"
+        base_result["passed"] = False
+        base_result["observation_state"] = "MISSING_COLLECTION_PROVENANCE"
+        base_result["errors"].append(
+            "LISTENER_MISSING_COLLECTION_PROVENANCE: bare listener list lacks collected_at, collector/source, scan_scope, and collection_status"
+        )
+        return base_result
+
+    if not isinstance(observation, dict):
+        base_result["status"] = "FAIL"
+        base_result["observation_state"] = "UNVERIFIED_OR_INVALID_TARGET"
+        base_result["errors"].append(f"LISTENER_OBSERVATION_INVALID_TYPE: expected dict, got {type(observation).__name__}")
+        return base_result
+
+    collected_at = observation.get("collected_at")
+    collector = observation.get("collector") or observation.get("source") or observation.get("execution_source")
+    scan_scope = observation.get("scan_scope")
+    raw_col_status = observation.get("collection_status")
+    col_status = str(raw_col_status or "").strip().upper()
+    listeners = observation.get("listeners")
+
+    base_result["collected_at"] = collected_at
+    base_result["collector"] = collector
+    base_result["scan_scope"] = scan_scope
+    base_result["collection_status"] = col_status or None
+
+    # Check explicit collection failure first
+    if col_status in ("FAIL", "FAILED", "ERROR"):
+        base_result["status"] = "FAIL"
+        base_result["observation_state"] = "COLLECTION_FAILED"
+        base_result["errors"].append(
+            f"LISTENER_COLLECTION_FAILED: collection_status={raw_col_status!r}"
+        )
+        return base_result
+
+    if col_status == "PARTIAL":
+        base_result["status"] = "NOT_VERIFIABLE"
+        base_result["observation_state"] = "PARTIAL_COLLECTION"
+        base_result["errors"].append(
+            "LISTENER_PARTIAL_COLLECTION: partial listener collection cannot certify tunnel retirement"
+        )
+        return base_result
+
+    if not isinstance(listeners, list):
+        base_result["status"] = "FAIL"
+        base_result["observation_state"] = "UNVERIFIED_OR_INVALID_TARGET"
+        base_result["errors"].append("LISTENER_OBSERVATION_INVALID_LISTENERS: 'listeners' must be a list")
+        return base_result
+
+    # Validate provenance metadata
+    provenance_errors: list[str] = []
+    if not _is_valid_iso8601_utc(collected_at):
+        provenance_errors.append("LISTENER_MISSING_OR_INVALID_COLLECTED_AT")
+    if not isinstance(collector, str) or not collector.strip():
+        provenance_errors.append("LISTENER_MISSING_COLLECTOR_SOURCE")
+    if col_status != "COMPLETE":
+        provenance_errors.append(f"LISTENER_COLLECTION_STATUS_NOT_COMPLETE: got {raw_col_status!r}")
+
+    scope_ok, _, scope_reason = _extract_covered_ports(scan_scope)
+    if not scope_ok:
+        # Distinguish missing scope metadata vs partial scope
+        if scan_scope is not None and "missing required legacy ports" in scope_reason or "incomplete" in scope_reason:
+            base_result["status"] = "NOT_VERIFIABLE"
+            base_result["observation_state"] = "PARTIAL_COLLECTION"
+            base_result["errors"].append(f"LISTENER_PARTIAL_COLLECTION: {scope_reason}")
+            return base_result
+        provenance_errors.append(f"LISTENER_INVALID_SCAN_SCOPE: {scope_reason}")
+
+    # Always classify listeners if present so confirmed tunnels/bad targets are never hidden by missing metadata
+    raw_eval = evaluate_legacy_port_listeners(listeners)
+    base_result.update(raw_eval)
+
+    if raw_eval["forbidden_legacy_ssh_tunnel_ports"]:
+        base_result["status"] = "FAIL"
+        base_result["passed"] = False
+        base_result["observation_state"] = "CONFIRMED_SSH_TUNNEL"
+        base_result["errors"].extend(provenance_errors)
+        base_result["errors"].append(
+            f"LISTENER_CONFIRMED_SSH_TUNNEL: ports={raw_eval['forbidden_legacy_ssh_tunnel_ports']}"
+        )
+        return base_result
+
+    if raw_eval["reserved_port_violations"] or raw_eval["unverified_sources"]:
+        base_result["status"] = "FAIL"
+        base_result["passed"] = False
+        base_result["observation_state"] = "UNVERIFIED_OR_INVALID_TARGET"
+        base_result["errors"].extend(provenance_errors)
+        base_result["errors"].append(
+            "LISTENER_UNVERIFIED_OR_INVALID_TARGET: reserved port or unverified/invalid forwarding target detected"
+        )
+        return base_result
+
+    if provenance_errors:
+        base_result["status"] = "NOT_VERIFIABLE"
+        base_result["passed"] = False
+        base_result["observation_state"] = "UNPROVEN_EMPTY_LIST" if len(listeners) == 0 else "MISSING_COLLECTION_PROVENANCE"
+        base_result["errors"].extend(provenance_errors)
+        return base_result
+
+    base_result["collection_provenance_verified"] = True
+    if raw_eval["verified_docker_bridges"]:
+        base_result["status"] = "PASS"
+        base_result["passed"] = True
+        base_result["observation_state"] = "VERIFIED_LEGACY_DOCKER_BRIDGE"
+        return base_result
+
+    # No listeners on 18317/18318 with complete verified collection provenance -> VERIFIED_ZERO_LISTENERS
+    base_result["status"] = "PASS"
+    base_result["passed"] = True
+    base_result["observation_state"] = "VERIFIED_ZERO_LISTENERS"
+    base_result["zero_legacy_listeners_verified"] = True
+    return base_result
+
+
 def sanitize(text: str) -> str:
     patterns = [
         (r"Bearer\s+[A-Za-z0-9_\-\.]{8,}", "Bearer [REDACTED]"),
@@ -625,11 +857,9 @@ def main() -> None:
     listener_report = None
     if args.listeners_json:
         raw_listeners = json.loads(Path(args.listeners_json).read_text(encoding="utf-8"))
-        if isinstance(raw_listeners, dict):
-            raw_listeners = raw_listeners.get("listeners", [])
-        if not isinstance(raw_listeners, list):
-            raise SystemExit("ERROR: --listeners-json must contain a list or {'listeners': [...]}")
-        listener_report = evaluate_legacy_port_listeners(raw_listeners)
+        if not isinstance(raw_listeners, (dict, list)):
+            raise SystemExit("ERROR: --listeners-json must contain a listener observation object or list")
+        listener_report = evaluate_listener_observation_evidence(raw_listeners)
 
     target_host = "host.docker.internal" if args.container else args.host
 
